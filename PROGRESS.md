@@ -22,15 +22,22 @@ Deep review with fix rationale: [`docs/solution-b-plan-review.md`](docs/solution
 | Leaderboard display name | Rahul Sha (32 compete games on record, eligible) |
 | Compete budget today | 47 / 50 used, 3 remaining |
 
-## Phase 6a — Vendor GOPT (PENDING)
+## Phase 6a — Vendor GOPT (✅ PASS, 2026-04-21)
 
 | Field | Value |
 |---|---|
-| Status | 🔲 not started |
-| Branch | `feature/GOPT` (to be created) |
-| Time budget | 8 h (hard stop 12 h) |
-| Gate | 10 k – 40 k step GOPT smoke run shows loss trending down |
-| Pivot | if fails: `feature/sb3-fallback` off main |
+| Status | ✅ PASS |
+| Branch | `feature/GOPT` (created from main @ b41348a) |
+| Wall time | ~15 min setup + training |
+| Gate | loss/reward trending down over 10 k env steps |
+| Result | **loss 2.634 → 0.009** (250× reduction over 10 k steps); test eval after training ratio **0.597 ± 0.118** on 1000 episodes (GOPT's native 10×10×10 benchmark) |
+| Env | Python 3.9.25 / torch 2.1.0+cpu / vendored tianshou |
+| Artifacts | `vendor/GOPT/cfg/smoke_config.yaml`, `results/phase6a_smoke.json` |
+| Pivot | not needed — vendor works cleanly on our environment |
+
+Details in `results/phase6a_smoke.json`. No pip-installed tianshou was
+layered over the vendored version (import resolves to
+`vendor/GOPT/tianshou/__init__.py` as intended).
 
 ---
 

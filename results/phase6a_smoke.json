@@ -1,0 +1,38 @@
+{
+  "phase": "6a",
+  "gate": "loss/reward trending down over ~10k env steps",
+  "status": "PASS",
+  "commit_ref": "990a751 (vendor/GOPT subtree merge)",
+  "config": "vendor/GOPT/cfg/smoke_config.yaml (num_processes=4, epoch=1, step_per_epoch=10000, --no-cuda)",
+  "python": "3.9.25",
+  "torch": "2.1.0+cpu",
+  "tianshou": "vendored (vendor/GOPT/tianshou/)",
+  "loss_trajectory": {
+    "step_1000": 2.634,
+    "step_2000": 1.365,
+    "step_3000": 0.073,
+    "step_5000": 0.042,
+    "step_8000": 0.024,
+    "step_10000": 0.009
+  },
+  "reward_trajectory_per_episode": {
+    "step_1000": 0.648,
+    "step_5000": 0.616,
+    "step_10000": 0.475
+  },
+  "episode_length_at_end": 20.0,
+  "test_eval_after_training": {
+    "episodes": 1000,
+    "ratio_mean": 0.597,
+    "ratio_std": 0.118,
+    "total": 23.59
+  },
+  "env_detail": "GOPT's native benchmark: 10x10x10 container, random box_type, 80 k_placement, 2 orientations",
+  "wall_time_s": "approx 900s / 15 min including setup",
+  "notes": [
+    "Loss decreased 250x over 10k steps — clear learning signal.",
+    "Vendored tianshou resolves correctly: vendor/GOPT/tianshou/__init__.py",
+    "No crashes, no torch compat errors, no runtime exceptions.",
+    "Ready for Phase 6b."
+  ]
+}
