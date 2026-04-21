@@ -101,12 +101,17 @@ layered over the vendored version (import resolves to
 | Result | 50 k steps in 5.0 min CPU (MaskablePPO, 4 envs, seq=300, BC warmstart). rollout/ep_rew_mean 0.375 → **0.398**. KL stable at 0.036. explained_variance −0.34 → **0.91** (value fn learning). value_loss → 0.0001. No crashes, W&B-ready, tensorboard curves at `checkpoints/ppo/tb/MaskablePPO_2/`. |
 | Artifacts | `src/rl/gopt_adapter/train.py`, `configs/rl.yaml`, `checkpoints/ppo/ppo_final_50000.zip` |
 
-## Phase 7+8 — Merged cluster training (PENDING, requires human)
+## Phase 7+8 — Merged cluster training (🏃 running on Explorer)
 | Field | Value |
 |---|---|
-| Status | 🔲 tooling written, awaits SSH/sbatch |
-| Gate | per-checkpoint (every 2 M steps) density evaluation + final ≥ 0.55 sim |
-| Human action | `CLUSTER_ACTION_REQUIRED.md` — conda env setup, git pull, wandb login, sbatch submit, rsync checkpoints back |
+| Status | 🏃 job 6267726 queued on gpu partition, gpu:h200:1, 8h wall |
+| Account | bruce.maxwell |
+| Env | ~/dexterity-challenge/.venv on Explorer (uv+pip, torch 2.4.0+cu121; conda OOM'd on login node) |
+| Prep jobs run | smoke 6267703 ✅ — V100-SXM2 detected, 5k PPO steps in 96s, ep_rew 0.46 |
+| Target | 40 M steps, 16 envs, seq=300, density_delta reward, net_arch=[256,256] |
+| Checkpoints | every 2 M steps under `checkpoints/ppo/<job-id>/ppo_ckpt_*.zip` (sb3 CheckpointCallback) |
+| W&B | `WANDB_MODE=offline` — run `wandb sync` from login node after job to push to wandb.ai |
+| Gate | best ckpt ≥ 0.55 mean density on 100 sim episodes |
 
 ## Phase 8 — Cluster 40 M + fine-tune (PENDING, requires human)
 | Field | Value |
