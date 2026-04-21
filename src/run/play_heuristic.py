@@ -70,7 +70,10 @@ def _state_from_placed_boxes(placed_boxes: list[dict]) -> SimState:
             failures += 1
             continue
 
-        orient = orientation_from_quat(quat)
+        # Physics can rotate a box on settle (contact jitter: ~0.3°; cascades:
+        # many degrees). Snap to the nearest canonical orientation so the box
+        # is still represented in the sim even after a big rotation.
+        orient = orientation_from_quat(quat, snap_to_nearest=True)
         if orient is None:
             failures += 1
             continue
@@ -82,13 +85,18 @@ def _state_from_placed_boxes(placed_boxes: list[dict]) -> SimState:
         cy = max(wdy / 2, min(hm.width_m - wdy / 2, cy))
         cz = max(wdz / 2, cz)
 
+        # After snapping, pass the canonical quat forward so apply_placement's
+        # own (strict) orientation_from_quat also accepts it. The physical
+        # inaccuracy from collapsing a tumbled box to axis-aligned is the
+        # price we pay for keeping the box represented in the sim — better
+        # than an invisible ghost the agent plans right through.
         try:
             apply_placement(
                 state,
                 pb.get("id", "?"),
                 dims,
                 [cx, cy, cz],
-                quat,
+                list(orient.quaternion),
                 bounds_tol_m=_SETTLING_SLOP_M,
             )
         except Exception:

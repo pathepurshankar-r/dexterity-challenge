@@ -60,23 +60,44 @@ class SimState:
         )
 
 
-def orientation_from_quat(quat: Quaternion | list[float]) -> Orientation | None:
+def orientation_from_quat(
+    quat: Quaternion | list[float],
+    *,
+    max_angle_rad: float = 0.087,  # ~5 degrees — tight for in-sim use
+    snap_to_nearest: bool = False,
+) -> Orientation | None:
     """Match a wxyz quaternion to one of the 6 canonical axis-aligned orientations.
 
-    Returns ``None`` if the given quaternion isn't close to any of them —
-    e.g. an arbitrary rotation that our sim can't represent.
+    Uses the rotation-angle metric (``2·acos(|q·oq|)``) rather than
+    componentwise tolerance, so near-identity quaternions with small
+    rotational jitter (e.g. physics settling) map cleanly to the right
+    canonical orientation.
+
+    * ``max_angle_rad`` — acceptance threshold in radians; quaternions
+      beyond this angle from every canonical return ``None``.
+    * ``snap_to_nearest=True`` — always return the closest canonical,
+      even past the threshold. Use when reconstructing state from
+      compete-mode settled positions (cascades can impose large
+      rotations that still need *some* AABB representation in the sim).
     """
     q = np.array(quat, dtype=float)
     norm = float(np.linalg.norm(q))
     if norm < 1e-9:
         return None
     q /= norm
+    best: Orientation | None = None
+    best_sim = -1.0
     for o in ORIENTATIONS:
         oq = np.array(o.quaternion, dtype=float)
-        # q and -q represent the same rotation
-        if np.allclose(q, oq, atol=1e-3) or np.allclose(q, -oq, atol=1e-3):
-            return o
-    return None
+        # |q · oq| = cos(angle/2); handles q and -q naturally.
+        sim = abs(float(np.dot(q, oq)))
+        if sim > best_sim:
+            best_sim = sim
+            best = o
+    if snap_to_nearest:
+        return best
+    threshold = float(np.cos(max_angle_rad / 2))
+    return best if best_sim >= threshold else None
 
 
 def apply_placement(

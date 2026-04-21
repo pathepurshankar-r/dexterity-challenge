@@ -56,6 +56,41 @@ def test_skips_box_with_broken_orientation():
     assert state.placed_boxes == []
 
 
+def test_tolerates_compete_mode_rotational_jitter():
+    """Exact case from Phase-5 game g_a1d4c5409980 box 1: physics added 0.3°
+    of rotation to a settled box (quat = [0.99998, -0.003, 0.005, -0.002]).
+    The previous orientation matcher used componentwise atol=1e-3 which
+    rejected this; the current one uses rotation-angle and snaps to nearest.
+    """
+    pb = [{
+        "id": "settled",
+        "dimensions": [0.262, 0.629, 0.198],
+        "position": [0.134, 0.317, 0.0960],
+        "orientation_wxyz": [0.99998, -0.003, 0.005, -0.002],
+    }]
+    state = _state_from_placed_boxes(pb)
+    assert len(state.placed_boxes) == 1, (
+        "box must be replayed despite sub-degree rotational jitter"
+    )
+
+
+def test_snaps_heavily_rotated_box_rather_than_dropping():
+    """A box that tumbled 45° mid-game must still be represented in the sim —
+    even an approximate axis-aligned AABB is better than a ghost box that lets
+    the agent plan right on top of it."""
+    import math
+    # 45° about z
+    q = [math.cos(math.pi / 8), 0.0, 0.0, math.sin(math.pi / 8)]
+    pb = [{
+        "id": "tumbled",
+        "dimensions": [0.4, 0.3, 0.2],
+        "position": [0.5, 0.5, 0.15],
+        "orientation_wxyz": q,
+    }]
+    state = _state_from_placed_boxes(pb)
+    assert len(state.placed_boxes) == 1
+
+
 def test_replays_multiple_boxes_with_slop():
     """Two boxes touching at y=0.43 (the same pattern that broke Phase 2),
     both with sub-mm physics slop — both should be replayed."""
