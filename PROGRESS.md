@@ -57,12 +57,13 @@ layered over the vendored version (import resolves to
 | Artifacts | `src/rl/gopt_adapter/{__init__,env,orientations,box_sampler}.py` + 3 new tests (box_sampler: 6, env: 3) |
 | Note | Used fallback_uniform sampler in tests since scrape was still running; swap to from_jsonl once Phase 6b writes ≥ 20k rows |
 
-## Phase 6d — Reward A/B harness (PENDING)
+## Phase 6d — Reward A/B harness (✅ PASS, 2026-04-21)
 | Field | Value |
 |---|---|
-| Status | 🔲 not started |
+| Status | ✅ PASS |
 | Gate | reward tests pass, both formulations selectable |
-| Time budget | 3 h |
+| Result | 7 reward tests pass: density-formula parity on 5 hand-built states, shaping bonus fires iff Δmax_x < threshold, terminal bonus scales |
+| Artifacts | `src/rl/gopt_adapter/reward.py` (RewardConfig + compute_step_reward + terminal). Env integrates reward_config parameter — default `density_delta`; pass `RewardConfig(formulation="density_delta_with_maxx_shaping", lam_maxx_bonus=0.001)` for the shaping arm in Phase 7. |
 
 ## Phase 6e — Strict stability + measured stochastic settle (PENDING)
 | Field | Value |

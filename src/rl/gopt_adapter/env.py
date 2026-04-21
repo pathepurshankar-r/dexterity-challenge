@@ -25,10 +25,26 @@ from src.geometry.extreme_points import (
 )
 from src.rl.gopt_adapter.box_sampler import EmpiricalBoxSampler
 from src.rl.gopt_adapter.orientations import GOPT_ORIENTATIONS_2
+from src.rl.gopt_adapter.reward import (
+    RewardConfig,
+    compute_step_reward,
+    compute_terminal_reward,
+    invalid_action_penalty as _invalid_penalty,
+)
 from src.sim.heightmap import TRUCK_DEPTH, TRUCK_HEIGHT, TRUCK_WIDTH
 from src.sim.simulator import PlacementError, SimState, apply_placement
 
 K_PLACEMENT = 80  # GOPT default candidate count per step
+
+
+@dataclass
+class _SnapshotForReward:
+    """Minimal before-placement view used by compute_step_reward. We don't
+    need to deep-copy the heightmap; reward is a function of sum_volume
+    and max_x_reached, both of which are scalars captured at snapshot time."""
+    max_x_reached: float
+    sum_volume: float
+    heightmap: Any  # duck-typed — reward reads heightmap.width_m / .height_m
 
 
 @dataclass
@@ -48,9 +64,15 @@ class DexterityPackingEnv(gym.Env):
 
     metadata = {"render_modes": []}
 
-    def __init__(self, sampler: EmpiricalBoxSampler, config: EnvConfig | None = None):
+    def __init__(
+        self,
+        sampler: EmpiricalBoxSampler,
+        config: EnvConfig | None = None,
+        reward_config: RewardConfig | None = None,
+    ):
         self.sampler = sampler
         self.config = config or EnvConfig()
+        self.reward_config = reward_config or RewardConfig()
         self.orientations = GOPT_ORIENTATIONS_2
         self.n_ori = len(self.orientations)
         self.action_space = spaces.Discrete(self.config.k_placement * self.n_ori)
@@ -122,13 +144,17 @@ class DexterityPackingEnv(gym.Env):
         ):
             # Invalid action — treat as early termination with penalty
             info["invalid_action"] = True
-            reward = self.config.invalid_action_penalty
+            reward = _invalid_penalty(self.reward_config)
             terminated = True
             return self._build_obs(), reward, terminated, truncated, info
 
         candidate = candidates[ems_idx]
         current_box = self.box_queue[self.current_idx]
-        density_before = self.state.density
+        state_before = _SnapshotForReward(
+            max_x_reached=self.state.max_x_reached,
+            sum_volume=self.state.sum_volume,
+            heightmap=self.state.heightmap,
+        )
         try:
             apply_placement(
                 self.state,
@@ -139,12 +165,11 @@ class DexterityPackingEnv(gym.Env):
             )
         except PlacementError as e:
             info["placement_error"] = str(e)
-            reward = self.config.invalid_action_penalty
+            reward = _invalid_penalty(self.reward_config)
             terminated = True
             return self._build_obs(), reward, terminated, truncated, info
 
-        reward = self.state.density - density_before  # density_delta default reward
-        info["density_delta"] = reward
+        reward = compute_step_reward(state_before, self.state, self.reward_config)  # type: ignore[arg-type]
         info["density"] = self.state.density
         info["max_x"] = self.state.max_x_reached
         info["placed"] = len(self.state.placed_boxes)
@@ -152,6 +177,7 @@ class DexterityPackingEnv(gym.Env):
         self.current_idx += 1
         if self.current_idx >= len(self.box_queue):
             terminated = True
+            reward += compute_terminal_reward(self.state, self.reward_config)
         else:
             # Re-generate candidates for next obs; if none exist we end here.
             next_dims = self.box_queue[self.current_idx]["dimensions"]
