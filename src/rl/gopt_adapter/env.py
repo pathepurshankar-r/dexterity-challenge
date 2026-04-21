@@ -24,7 +24,7 @@ from src.geometry.extreme_points import (
     generate_candidates,
 )
 from src.rl.gopt_adapter.box_sampler import EmpiricalBoxSampler
-from src.rl.gopt_adapter.orientations import GOPT_ORIENTATIONS_2
+from src.rl.gopt_adapter.orientations import GOPT_ORIENTATIONS_2, GOPT_ORIENTATIONS_6
 from src.rl.gopt_adapter.reward import (
     RewardConfig,
     compute_step_reward,
@@ -69,11 +69,14 @@ class DexterityPackingEnv(gym.Env):
         sampler: EmpiricalBoxSampler,
         config: EnvConfig | None = None,
         reward_config: RewardConfig | None = None,
+        use_6_orientations: bool = False,
     ):
         self.sampler = sampler
         self.config = config or EnvConfig()
         self.reward_config = reward_config or RewardConfig()
-        self.orientations = GOPT_ORIENTATIONS_2
+        self.orientations = (
+            GOPT_ORIENTATIONS_6 if use_6_orientations else GOPT_ORIENTATIONS_2
+        )
         self.n_ori = len(self.orientations)
         self.action_space = spaces.Discrete(self.config.k_placement * self.n_ori)
 

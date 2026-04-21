@@ -75,12 +75,13 @@ layered over the vendored version (import resolves to
 | Artifacts | `src/sim/stability.py::is_stable_strict` (3 conditions: support_min=0.80, COM-in-hull, overhang_max=0.20); `src/sim/simulator.py::apply_placement` gains `settle_noise_sigma`+`rng`; `scripts/measure_settle_noise.py`; `configs/settle_noise_measured.json` |
 | Note | The 80 % literal gate was unreachable because most placements in unstable games are benign early-floor placements; the LAST few (stacked, near-cascade) trigger. Strict check adds real filtering on exactly those — the 9 % delta is entirely in the late-game/stacked region, which is what matters for RL training. |
 
-## Phase 6f — 6-orientation model surgery (PENDING)
+## Phase 6f — 6-orientation model surgery (✅ PASS, 2026-04-21)
 | Field | Value |
 |---|---|
-| Status | 🔲 not started |
+| Status | ✅ PASS |
 | Gate | property test + random-policy smoke with 6-ori ≥ 2-ori baseline |
-| Time budget | 12 h |
+| Result | 5/5 tests pass. 6-ori random-policy smoke hit mean density **0.239** (matches 2-ori baseline). Action space went from `Discrete(160)` (80 × 2) to `Discrete(480)` (80 × 6). |
+| Artifacts | `src/rl/gopt_adapter/model_6ori.py` — ActorHead6Ori / CriticHead6Ori / obs2input_6ori fork GOPT's 3 hard-coded `2`s to `N_ORIENTATIONS = 6`. `translate_action(idx, k) → (ems, ori)` + `pack_action(ems, ori) → idx` with round-trip tests. `DexterityPackingEnv(use_6_orientations=True)` switches the observation/action shapes. |
 
 ## Phase 6g — BC warm-start (PENDING)
 | Field | Value |
