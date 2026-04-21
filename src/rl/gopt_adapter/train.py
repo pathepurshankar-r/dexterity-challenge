@@ -36,7 +36,7 @@ from gymnasium.wrappers import TimeLimit
 from sb3_contrib import MaskablePPO
 from sb3_contrib.common.maskable.callbacks import MaskableEvalCallback
 from sb3_contrib.common.wrappers import ActionMasker
-from stable_baselines3.common.callbacks import BaseCallback, CallbackList
+from stable_baselines3.common.callbacks import BaseCallback, CallbackList, CheckpointCallback
 from stable_baselines3.common.monitor import Monitor
 from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
 
@@ -238,7 +238,17 @@ def main() -> None:
         _load_warmstart_into_policy(model, args.warmstart)
 
     args.checkpoint_dir.mkdir(parents=True, exist_ok=True)
-    callbacks = CallbackList([DensityLoggingCallback(use_wandb=use_wandb)])
+    # Periodic checkpoints so an 8 h wall cut-off still leaves artefacts.
+    # save_freq is in **per-env** steps (sb3's unit); divide by num_envs.
+    ckpt_every_per_env = max(1, args.checkpoint_every // max(1, num_envs))
+    ckpt_cb = CheckpointCallback(
+        save_freq=ckpt_every_per_env,
+        save_path=str(args.checkpoint_dir),
+        name_prefix="ppo_ckpt",
+        save_replay_buffer=False,
+        save_vecnormalize=False,
+    )
+    callbacks = CallbackList([DensityLoggingCallback(use_wandb=use_wandb), ckpt_cb])
 
     t0 = time.perf_counter()
     model.learn(total_timesteps=total_steps, callback=callbacks, progress_bar=True)

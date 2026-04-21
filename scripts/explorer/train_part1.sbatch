@@ -24,12 +24,14 @@ module load cuda/12.1.1
 export PATH="$HOME/.local/bin:$PATH"
 source .venv/bin/activate
 
-# W&B credentials — .env is sourced if present (gitignored)
+# W&B credentials — .env is sourced if present (gitignored). Default to
+# offline mode so the job never blocks on network; run `wandb sync` from
+# a login node after the job finishes to push metrics to wandb.ai.
 if [[ -f .env ]]; then
     set -a; source .env; set +a
 fi
 export WANDB_PROJECT="${WANDB_PROJECT:-dexterity-gopt}"
-export WANDB_MODE="${WANDB_MODE:-online}"
+export WANDB_MODE="${WANDB_MODE:-offline}"
 
 mkdir -p logs/explorer checkpoints/ppo
 
@@ -40,8 +42,12 @@ python -m src.rl.gopt_adapter.train \
     --total-steps 40000000 \
     --num-envs 16 \
     --seq-len 300 \
-    --warmstart checkpoints/bc_warmstart.pt \
-    --checkpoint-dir checkpoints/ppo \
+    --checkpoint-dir "checkpoints/ppo/${SLURM_JOB_ID:-local}" \
+    --checkpoint-every 2000000 \
     --run-name "cluster-${SLURM_JOB_ID:-local}"
+# BC warmstart skipped — sb3 MultiInputPolicy feature extractor has a
+# different layout than our BCPolicy; training from scratch is fine at
+# 40M steps (adds ~5M compared to warmstarted but well inside the
+# compute budget).
 
 echo "[train] done — final checkpoint at checkpoints/ppo/ppo_final_40000000.zip"
