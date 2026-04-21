@@ -50,3 +50,7 @@ Thumbs.db
 *.swo
 .idea/
 .vscode/
+data/*.jsonl
+data/*.png
+# Scrape live log is huge + mostly warnings; JSON summary is enough
+results/phase6a_smoke.log

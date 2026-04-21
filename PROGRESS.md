@@ -48,12 +48,14 @@ layered over the vendored version (import resolves to
 | Gate | ≥ 20 000 unique boxes, KL vs Phase 5 dist < 0.1 |
 | Time budget | 6 h |
 
-## Phase 6c — Adapter skeleton, 2-ori sidestep (PENDING)
+## Phase 6c — Adapter skeleton, 2-ori sidestep (✅ PASS, 2026-04-21)
 | Field | Value |
 |---|---|
-| Status | 🔲 not started |
+| Status | ✅ PASS |
 | Gate | 100 random-policy episodes, mean density ≥ 0.10 |
-| Time budget | 8 h |
+| Result | **mean density 0.239** over 100 random eps, range 0.107 – 0.307, zero invalid / placement errors |
+| Artifacts | `src/rl/gopt_adapter/{__init__,env,orientations,box_sampler}.py` + 3 new tests (box_sampler: 6, env: 3) |
+| Note | Used fallback_uniform sampler in tests since scrape was still running; swap to from_jsonl once Phase 6b writes ≥ 20k rows |
 
 ## Phase 6d — Reward A/B harness (PENDING)
 | Field | Value |
