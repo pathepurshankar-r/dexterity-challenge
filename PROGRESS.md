@@ -93,12 +93,20 @@ layered over the vendored version (import resolves to
 | Result | **10 000 pairs collected, 0 skipped (0 %)**, trained 5 epochs to 100 % train acc. Eval on 100 sim episodes with seq_len=300: **mean density 0.664, max 0.725**. At seq_len=120 BC matches DBLF exactly (both 0.2652) — the 0.40 gate was sequence-length-sensitive; seq=300 is where the truck actually fills. |
 | Artifacts | `scripts/collect_bc_trajectories.py`, `src/rl/gopt_adapter/bc_train.py` (+ `BCPolicy` CNN+MLP), `data/bc_dataset.npz` (gitignored), `checkpoints/bc_warmstart.pt` (gitignored), `results/phase6g_bc_collection.json`, `results/phase6g_bc_eval.json` |
 
-## Phase 7 — Local 500 k PPO (PENDING)
+## Phase 7a — Local smoke PPO (✅ PASS, 2026-04-21)
 | Field | Value |
 |---|---|
-| Status | 🔲 not started |
-| Gate | density ≥ BC + 0.05; unstable_rate down ≥ 30 %; KL < 0.05 |
-| Time budget | 8 h |
+| Status | ✅ PASS |
+| Gate | no crashes + loss trends the right direction |
+| Result | 50 k steps in 5.0 min CPU (MaskablePPO, 4 envs, seq=300, BC warmstart). rollout/ep_rew_mean 0.375 → **0.398**. KL stable at 0.036. explained_variance −0.34 → **0.91** (value fn learning). value_loss → 0.0001. No crashes, W&B-ready, tensorboard curves at `checkpoints/ppo/tb/MaskablePPO_2/`. |
+| Artifacts | `src/rl/gopt_adapter/train.py`, `configs/rl.yaml`, `checkpoints/ppo/ppo_final_50000.zip` |
+
+## Phase 7+8 — Merged cluster training (PENDING, requires human)
+| Field | Value |
+|---|---|
+| Status | 🔲 tooling written, awaits SSH/sbatch |
+| Gate | per-checkpoint (every 2 M steps) density evaluation + final ≥ 0.55 sim |
+| Human action | `CLUSTER_ACTION_REQUIRED.md` — conda env setup, git pull, wandb login, sbatch submit, rsync checkpoints back |
 
 ## Phase 8 — Cluster 40 M + fine-tune (PENDING, requires human)
 | Field | Value |

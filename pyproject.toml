@@ -17,6 +17,8 @@ rl = [
     "gymnasium>=0.29",
     "torch>=2.2",
     "wandb>=0.16",
+    "stable-baselines3>=2.3",
+    "sb3-contrib>=2.3",
 ]
 viz = [
     "matplotlib>=3.8",

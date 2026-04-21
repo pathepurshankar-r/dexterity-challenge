@@ -1,0 +1,40 @@
+# Merged Phase-7+8 cluster config for Explorer GPU.
+# Same trainer (src.rl.gopt_adapter.train) as the local smoke — differences
+# are scale (40M steps, 16 envs) and a few hyperparameter nudges that
+# matter once the rollout size grows.
+
+total_timesteps: 40000000
+num_envs: 16
+seq_len: 300
+use_6_orientations: true
+
+# Reward — pick the winner from the Phase-7 A/B at small scale first
+# (see scripts/explorer/ab_reward.sbatch). Default is density_delta
+# because it's the simpler, already-validated formulation.
+reward:
+  formulation: density_delta
+  lam_maxx_bonus: 0.001
+  terminal_bonus_coef: 1.0
+
+ppo:
+  learning_rate: 3.0e-4     # cosine to 5e-5 over training
+  n_steps: 2048
+  batch_size: 256
+  n_epochs: 8
+  gamma: 0.99
+  gae_lambda: 0.95
+  clip_range: 0.2
+  ent_coef: 0.01
+  vf_coef: 0.5
+  max_grad_norm: 0.5
+  net_arch: [256, 256]
+
+# Checkpointing: every 2M steps → 20 checkpoints over 40M. eval_checkpoint.py
+# runs on each one in a follow-up job.
+checkpoint_every: 2000000
+
+wandb:
+  project: dexterity-gopt
+  mode: online              # compute node usually has internet on Explorer;
+                            # set to "offline" + `wandb sync` if it doesn't.
+  run_name_prefix: cluster-main

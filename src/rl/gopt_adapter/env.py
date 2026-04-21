@@ -289,6 +289,15 @@ class DexterityPackingEnv(gym.Env):
                 mask[i, 0] = 1
         return mask
 
+    def action_masks(self) -> np.ndarray:
+        """sb3-contrib ActionMasker convention — flat bool array of valid actions.
+        Returned from the env so MaskablePPO can mask invalid actions in its
+        categorical distribution."""
+        if not self._last_candidates:
+            return np.zeros(self.action_space.n, dtype=bool)
+        mask_2d = self._action_mask(self._last_candidates)
+        return mask_2d.flatten().astype(bool)
+
     def _decode_action(self, action: int) -> tuple[int, int]:
         ems_idx, ori_idx = divmod(int(action), self.n_ori)
         return ems_idx, ori_idx
