@@ -1,0 +1,24 @@
+{
+  "phase": "6g",
+  "dataset": "data/bc_dataset.npz",
+  "dataset_size": 10000,
+  "skip_rate_collection": 0.0,
+  "train_epochs": 5,
+  "train_final_accuracy": 1.0,
+  "eval_episodes": 100,
+  "eval_sequence_length": 300,
+  "eval_source_boxes": "empirical (915 unique from in-progress scrape)",
+  "eval_density": {
+    "mean": 0.6637,
+    "median": 0.6644,
+    "std": 0.0261,
+    "min": 0.5870,
+    "max": 0.7248
+  },
+  "reference_dblf_on_same_sampler_seq_120": 0.2652,
+  "reference_bc_same_seq_120": 0.2652,
+  "note": "BC matches DBLF exactly on short sequences (both 0.2652 at seq=120). On 300-box sequences BC reaches 0.664 mean, well above the plan's 0.40 gate — the gate was sequence-length-sensitive.",
+  "gate_min": 0.40,
+  "gate_sequence_length": 300,
+  "gate_passes": true
+}

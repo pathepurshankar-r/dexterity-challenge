@@ -1,0 +1,12 @@
+{
+  "phase": "6g",
+  "total_pairs": 10000,
+  "skipped": 0,
+  "skip_rate": 0.0,
+  "games_played": 84,
+  "sampler": "empirical (915 unique boxes)",
+  "sequence_length": 120,
+  "gate_skip_rate_max": 0.2,
+  "gate_pairs_min": 8000,
+  "gate_passes": true
+}

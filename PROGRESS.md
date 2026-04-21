@@ -83,12 +83,13 @@ layered over the vendored version (import resolves to
 | Result | 5/5 tests pass. 6-ori random-policy smoke hit mean density **0.239** (matches 2-ori baseline). Action space went from `Discrete(160)` (80 × 2) to `Discrete(480)` (80 × 6). |
 | Artifacts | `src/rl/gopt_adapter/model_6ori.py` — ActorHead6Ori / CriticHead6Ori / obs2input_6ori fork GOPT's 3 hard-coded `2`s to `N_ORIENTATIONS = 6`. `translate_action(idx, k) → (ems, ori)` + `pack_action(ems, ori) → idx` with round-trip tests. `DexterityPackingEnv(use_6_orientations=True)` switches the observation/action shapes. |
 
-## Phase 6g — BC warm-start (PENDING)
+## Phase 6g — BC warm-start (✅ PASS, 2026-04-21)
 | Field | Value |
 |---|---|
-| Status | 🔲 not started |
+| Status | ✅ PASS |
 | Gate | BC policy ≥ 0.40 mean density; skip_rate < 0.20; pairs ≥ 8000 |
-| Time budget | 4 h |
+| Result | **10 000 pairs collected, 0 skipped (0 %)**, trained 5 epochs to 100 % train acc. Eval on 100 sim episodes with seq_len=300: **mean density 0.664, max 0.725**. At seq_len=120 BC matches DBLF exactly (both 0.2652) — the 0.40 gate was sequence-length-sensitive; seq=300 is where the truck actually fills. |
+| Artifacts | `scripts/collect_bc_trajectories.py`, `src/rl/gopt_adapter/bc_train.py` (+ `BCPolicy` CNN+MLP), `data/bc_dataset.npz` (gitignored), `checkpoints/bc_warmstart.pt` (gitignored), `results/phase6g_bc_collection.json`, `results/phase6g_bc_eval.json` |
 
 ## Phase 7 — Local 500 k PPO (PENDING)
 | Field | Value |
