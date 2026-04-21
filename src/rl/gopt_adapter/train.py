@@ -156,7 +156,10 @@ def main() -> None:
     ap.add_argument("--seq-len", type=int, default=300,
                     help="box-sequence length per episode")
     ap.add_argument("--warmstart", type=Path, default=None,
-                    help="path to BC checkpoint (.pt) to warm-start the policy")
+                    help="path to BC checkpoint (.pt) to warm-start policy weights only")
+    ap.add_argument("--resume", type=Path, default=None,
+                    help="path to sb3 checkpoint (.zip) to FULL resume "
+                         "(policy + optimiser + LR schedule + step counter)")
     ap.add_argument("--no-wandb", action="store_true")
     ap.add_argument("--no-6ori", action="store_true",
                     help="use 2-orientation env (GOPT native). Default = 6.")
@@ -236,27 +239,37 @@ def main() -> None:
     else:
         print("[train] W&B disabled (--no-wandb)")
 
-    model = MaskablePPO(
-        "MultiInputPolicy",
-        vec_env,
-        learning_rate=cfg.get("learning_rate", 3e-4),
-        n_steps=cfg.get("n_steps", 2048),
-        batch_size=cfg.get("batch_size", 64),
-        n_epochs=cfg.get("n_epochs", 8),
-        gamma=cfg.get("gamma", 0.99),
-        gae_lambda=cfg.get("gae_lambda", 0.95),
-        clip_range=cfg.get("clip_range", 0.2),
-        ent_coef=cfg.get("ent_coef", 0.01),
-        vf_coef=cfg.get("vf_coef", 0.5),
-        max_grad_norm=cfg.get("max_grad_norm", 0.5),
-        policy_kwargs={"net_arch": cfg.get("net_arch", [128, 128])},
-        verbose=1,
-        seed=args.seed,
-        tensorboard_log=str(args.checkpoint_dir / "tb"),
-    )
-
-    if args.warmstart is not None and args.warmstart.exists():
-        _load_warmstart_into_policy(model, args.warmstart)
+    # --resume takes a full sb3 .zip and restores optimiser + scheduler + step counter
+    resume_mode = args.resume is not None and args.resume.exists()
+    if resume_mode:
+        print(f"[resume] loading full sb3 checkpoint from {args.resume}")
+        model = MaskablePPO.load(str(args.resume), env=vec_env, device="auto")
+        # sb3 learn() with reset_num_timesteps=False will continue the counter
+        # from the loaded state; we pass total_timesteps as the DELTA to run.
+        already = model.num_timesteps
+        print(f"[resume] checkpoint was at {already} steps; will run another "
+              f"{total_steps} for a final total of {already + total_steps}")
+    else:
+        model = MaskablePPO(
+            "MultiInputPolicy",
+            vec_env,
+            learning_rate=cfg.get("learning_rate", 3e-4),
+            n_steps=cfg.get("n_steps", 2048),
+            batch_size=cfg.get("batch_size", 64),
+            n_epochs=cfg.get("n_epochs", 8),
+            gamma=cfg.get("gamma", 0.99),
+            gae_lambda=cfg.get("gae_lambda", 0.95),
+            clip_range=cfg.get("clip_range", 0.2),
+            ent_coef=cfg.get("ent_coef", 0.01),
+            vf_coef=cfg.get("vf_coef", 0.5),
+            max_grad_norm=cfg.get("max_grad_norm", 0.5),
+            policy_kwargs={"net_arch": cfg.get("net_arch", [128, 128])},
+            verbose=1,
+            seed=args.seed,
+            tensorboard_log=str(args.checkpoint_dir / "tb"),
+        )
+        if args.warmstart is not None and args.warmstart.exists():
+            _load_warmstart_into_policy(model, args.warmstart)
 
     args.checkpoint_dir.mkdir(parents=True, exist_ok=True)
     # Periodic checkpoints so an 8 h wall cut-off still leaves artefacts.
@@ -272,7 +285,12 @@ def main() -> None:
     callbacks = CallbackList([DensityLoggingCallback(use_wandb=use_wandb), ckpt_cb])
 
     t0 = time.perf_counter()
-    model.learn(total_timesteps=total_steps, callback=callbacks, progress_bar=True)
+    model.learn(
+        total_timesteps=total_steps,
+        callback=callbacks,
+        progress_bar=True,
+        reset_num_timesteps=not resume_mode,
+    )
     wall = time.perf_counter() - t0
     print(f"[train] done. wall {wall:.0f}s = {wall/60:.1f} min.")
 
