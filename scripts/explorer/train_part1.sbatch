@@ -31,7 +31,7 @@ if [[ -f .env ]]; then
     set -a; source .env; set +a
 fi
 export WANDB_PROJECT="${WANDB_PROJECT:-dexterity-gopt}"
-export WANDB_MODE="${WANDB_MODE:-offline}"
+export WANDB_MODE="${WANDB_MODE:-online}"
 
 mkdir -p logs/explorer checkpoints/ppo
 
