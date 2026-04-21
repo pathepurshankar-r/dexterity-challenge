@@ -194,26 +194,47 @@ def main() -> None:
     ]
     vec_env = DummyVecEnv(env_fns) if num_envs <= 2 else SubprocVecEnv(env_fns)
 
-    # W&B
-    use_wandb = not args.no_wandb and os.environ.get("WANDB_API_KEY") is not None
+    # W&B — robust: try online first (short timeout), fall back to offline on
+    # any network/auth failure so the training never crashes in wandb.init.
+    use_wandb = not args.no_wandb
     if use_wandb:
         import wandb
         run_name = args.run_name or f"ppo-{args.reward}-{total_steps}-{int(time.time())}"
-        wandb.init(
-            project=os.environ.get("WANDB_PROJECT", "dexterity-gopt"),
-            entity=os.environ.get("WANDB_ENTITY") or None,
-            name=run_name,
-            mode=os.environ.get("WANDB_MODE", "online"),
-            config={
-                "total_steps": total_steps, "num_envs": num_envs,
-                "seq_len": args.seq_len, "use_6_ori": use_6_ori,
-                "reward": args.reward, "lam_maxx_bonus": args.lam_maxx_bonus,
-                "warmstart": str(args.warmstart) if args.warmstart else None,
-                "git_sha": subprocess.getoutput("git rev-parse HEAD").strip()[:12],
-            },
-        )
+        config_payload = {
+            "total_steps": total_steps, "num_envs": num_envs,
+            "seq_len": args.seq_len, "use_6_ori": use_6_ori,
+            "reward": args.reward, "lam_maxx_bonus": args.lam_maxx_bonus,
+            "warmstart": str(args.warmstart) if args.warmstart else None,
+            "git_sha": subprocess.getoutput("git rev-parse HEAD").strip()[:12],
+        }
+        want_mode = os.environ.get("WANDB_MODE", "offline")  # default offline on cluster
+        try:
+            wandb.init(
+                project=os.environ.get("WANDB_PROJECT", "dexterity-gopt"),
+                entity=os.environ.get("WANDB_ENTITY") or None,
+                name=run_name,
+                mode=want_mode,
+                config=config_payload,
+                settings=wandb.Settings(init_timeout=30),
+            )
+            print(f"[train] W&B initialised (mode={want_mode}, run={run_name})")
+        except Exception as exc:
+            print(f"[train] W&B init failed in mode={want_mode} ({exc!r}); falling back to offline")
+            try:
+                wandb.init(
+                    project=os.environ.get("WANDB_PROJECT", "dexterity-gopt"),
+                    entity=os.environ.get("WANDB_ENTITY") or None,
+                    name=run_name,
+                    mode="offline",
+                    config=config_payload,
+                    settings=wandb.Settings(init_timeout=30),
+                )
+                print(f"[train] W&B offline init OK (run={run_name})")
+            except Exception as exc2:
+                print(f"[train] W&B offline init also failed ({exc2!r}); training without W&B")
+                use_wandb = False
     else:
-        print("[train] W&B disabled (no WANDB_API_KEY or --no-wandb)")
+        print("[train] W&B disabled (--no-wandb)")
 
     model = MaskablePPO(
         "MultiInputPolicy",
