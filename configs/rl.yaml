@@ -1,0 +1,35 @@
+env:
+  truck_size_m: [2.0, 2.6, 2.75]
+  heightmap_resolution_m: 0.02
+  max_candidates: 256
+reward:
+  per_placement: 100.0   # scaled by box_volume / truck_volume
+  unstable_penalty: -5.0
+  terminal_density: 50.0
+policy:
+  heightmap_cnn_channels: [32, 64, 64]
+  box_mlp_hidden: [128, 128]
+  head_hidden: [256]
+ppo:
+  lr: 3.0e-4
+  lr_end: 1.0e-4
+  gamma: 0.99
+  gae_lambda: 0.95
+  clip: 0.2
+  epochs: 8
+  batch_size: 64
+  rollout_length: 2048
+  total_steps: 20_000_000
+training:
+  num_envs: 16
+  checkpoint_every: 1_000_000
+  eval_every: 1_000_000
+  eval_games: 100
+curriculum:
+  short_episode_boxes: 30
+  switch_to_full_at_step: 1_000_000
+wandb:
+  project: dexterity-packing
+  entity: null    # TODO fill with your W&B entity (username or team)
+  mode: online    # 'online' on laptop; 'offline' on Explorer compute nodes
+  run_name_prefix: dexpack
