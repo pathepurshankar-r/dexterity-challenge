@@ -1,25 +1,29 @@
 #!/bin/bash
-#SBATCH --job-name=dexterity-ppo-p1
-#SBATCH --partition=gpu                   # TODO: confirm Explorer's actual GPU partition name
-#SBATCH --gres=gpu:a100:1                 # fallback: gpu:v100:1
+#SBATCH --job-name=dexterity-ppo
+#SBATCH --partition=gpu
+#SBATCH --account=bruce.maxwell
+#SBATCH --gres=gpu:h200:1                 # try H200 first; see fallback instructions below
 #SBATCH --cpus-per-task=16
 #SBATCH --mem=32G
-#SBATCH --time=24:00:00
-#SBATCH --output=logs/explorer/ppo_p1_%j.out
-#SBATCH --error=logs/explorer/ppo_p1_%j.err
+#SBATCH --time=08:00:00                   # gpu partition max
+#SBATCH --output=logs/explorer/ppo_%j.out
+#SBATCH --error=logs/explorer/ppo_%j.err
+
+# If H200 unavailable/queued too long, resubmit with one of:
+#     sed -i 's/gpu:h200:1/gpu:a100:1/' scripts/explorer/train_part1.sbatch
+#     sed -i 's/gpu:h200:1/gpu:v100-sxm2:1/' scripts/explorer/train_part1.sbatch
 
 set -euo pipefail
 cd "$HOME/dexterity-challenge"
 
-# --- modules (confirm versions with `module avail` on first login) ---
-module load anaconda3/2024.06 || module load anaconda3
-module load cuda/12.1 || true
+module purge
+module load anaconda3/2024.06
+module load cuda/12.1.1
 
-# --- env ---
 source "$(conda info --base)/etc/profile.d/conda.sh"
 conda activate dexterity-gopt
 
-# --- W&B credentials (set WANDB_API_KEY in .env or export before sbatch) ---
+# W&B credentials — .env is sourced if present (gitignored)
 if [[ -f .env ]]; then
     set -a; source .env; set +a
 fi
@@ -28,14 +32,15 @@ export WANDB_MODE="${WANDB_MODE:-online}"
 
 mkdir -p logs/explorer checkpoints/ppo
 
-# --- train part 1: 0 → 20M steps ---
+# Single-shot 40M run — fits well inside the 8h partition wall on A100 or H200
+# (expected 2-4h of actual compute; budget 6h worst case, leaves 2h safety).
 python -m src.rl.gopt_adapter.train \
     --config configs/rl_cluster.yaml \
-    --total-steps 20000000 \
+    --total-steps 40000000 \
     --num-envs 16 \
     --seq-len 300 \
     --warmstart checkpoints/bc_warmstart.pt \
     --checkpoint-dir checkpoints/ppo \
-    --run-name "cluster-p1-${SLURM_JOB_ID:-local}"
+    --run-name "cluster-${SLURM_JOB_ID:-local}"
 
-echo "[p1] done — checkpoint at checkpoints/ppo/ppo_final_20000000.zip"
+echo "[train] done — final checkpoint at checkpoints/ppo/ppo_final_40000000.zip"
