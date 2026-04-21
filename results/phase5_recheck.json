@@ -1,0 +1,34 @@
+{
+  "phase": "5",
+  "agent": "dblf",
+  "mode": "compete",
+  "n_games_planned": 1,
+  "games": [
+    {
+      "game_id": "g_253b3a8dd994",
+      "mode": "compete",
+      "agent": "dblf",
+      "placed": 61,
+      "density": 0.11554089379132035,
+      "termination": "unstable",
+      "wall_time_s": 157.69
+    }
+  ],
+  "running_mean": 0.1155,
+  "running_iqm": 0.1155,
+  "completed_count": 0,
+  "unstable_count": 1,
+  "player_stop_count": 0,
+  "summary": {
+    "n": 1,
+    "mean": 0.1155,
+    "median": 0.1155,
+    "stdev": 0.0,
+    "min": 0.1155,
+    "max": 0.1155,
+    "iqm": 0.1155,
+    "completed": 0,
+    "unstable": 1,
+    "player_stop": 0
+  }
+}

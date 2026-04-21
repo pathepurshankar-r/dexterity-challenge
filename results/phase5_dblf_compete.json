@@ -1,0 +1,22 @@
+{
+  "phase": "5",
+  "agent": "dblf",
+  "mode": "compete",
+  "n_games_planned": 12,
+  "games": [
+    {
+      "game_id": "g_7b28defac4fd",
+      "mode": "compete",
+      "agent": "dblf",
+      "placed": 69,
+      "density": 0.1368470160912065,
+      "termination": "api_error:None",
+      "wall_time_s": 242.06
+    }
+  ],
+  "running_mean": 0.1368,
+  "running_iqm": 0.1368,
+  "completed_count": 0,
+  "unstable_count": 0,
+  "player_stop_count": 0
+}
