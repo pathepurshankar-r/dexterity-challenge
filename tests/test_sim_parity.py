@@ -74,6 +74,34 @@ def test_sim_matches_dev_mode(log_path: Path):
         f"(diff {abs(state.density - api_density):.6f})"
     )
 
+    # Final API-side placed_boxes must match our sim's within ±1 mm per axis.
+    api_placed = _final_api_placed_boxes(events)
+    sim_placed = {b.id: b.position for b in state.placed_boxes}
+    assert len(api_placed) == len(sim_placed), (
+        f"{log_path.name}: placed-box count mismatch: api={len(api_placed)} sim={len(sim_placed)}"
+    )
+    for bid, api_pos in api_placed.items():
+        sim_pos = sim_placed.get(bid)
+        assert sim_pos is not None, f"{log_path.name}: box {bid} missing from sim"
+        for axis, (s, a) in enumerate(zip(sim_pos, api_pos)):
+            assert abs(s - a) <= PARITY_TOLERANCE_POSITION_M, (
+                f"{log_path.name}: box {bid} axis {axis} diverges: "
+                f"sim={s:.6f} api={a:.6f} (diff {abs(s - a):.6f} m)"
+            )
+
+
+def _final_api_placed_boxes(events: list[dict]) -> dict[str, tuple[float, float, float]]:
+    """Return {box_id: (x, y, z)} from the latest place_response in the log."""
+    latest: list[dict] = []
+    for ev in events:
+        if ev.get("kind") == "place_response":
+            pb = ev.get("payload", {}).get("placed_boxes") or []
+            if pb:
+                latest = pb
+    return {
+        b["id"]: tuple(b["position"]) for b in latest if "id" in b and "position" in b  # type: ignore[misc]
+    }
+
 
 def test_parity_logs_exist_warning():
     """Fails loudly only when we explicitly ask for parity but have no logs.

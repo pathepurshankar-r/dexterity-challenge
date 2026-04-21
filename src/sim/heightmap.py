@@ -7,6 +7,7 @@ sufficient for axis-aligned box packing.
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -34,14 +35,32 @@ class Heightmap:
 
     # ---- cell math ----
 
+    # Small numerical tolerance — cell boundaries are at integer multiples of
+    # resolution_m but float math makes exact boundary values (e.g., 0.43 when
+    # res=0.02) land as 21.499999… instead of 21.5. _CELL_EPS nudges ceil/floor
+    # back to the intended integer without creating false cell overlap for
+    # boxes that really do abut at an exact boundary.
+    _CELL_EPS = 1e-9
+
     def _cells(
         self, x0: float, y0: float, x1: float, y1: float
     ) -> tuple[int, int, int, int]:
-        """Return half-open cell slab [i0, i1) × [j0, j1) covering the rectangle."""
-        i0 = max(0, int(round(x0 / self.resolution_m)))
-        j0 = max(0, int(round(y0 / self.resolution_m)))
-        i1 = min(self.nx, int(round(x1 / self.resolution_m)))
-        j1 = min(self.ny, int(round(y1 / self.resolution_m)))
+        """Return the half-open cell slab [i0, i1) × [j0, j1) containing the
+        cells *strictly inside* the rectangle [x0, x1] × [y0, y1].
+
+        Using ceil for the lower bound and floor for the upper bound means two
+        boxes that touch at a face (e.g., box A ends at y=0.43 and box B starts
+        at y=0.43) claim disjoint cell sets — no phantom-overlap detection on
+        shared faces. Cells straddling the boundary are claimed by neither
+        box, which introduces a (≤ 1 cell per face) discretisation error, but
+        that's smaller than the parity tolerance and doesn't affect density.
+        """
+        res = self.resolution_m
+        eps = self._CELL_EPS
+        i0 = max(0, math.ceil((x0 - eps) / res))
+        j0 = max(0, math.ceil((y0 - eps) / res))
+        i1 = min(self.nx, math.floor((x1 + eps) / res))
+        j1 = min(self.ny, math.floor((y1 + eps) / res))
         return i0, j0, i1, j1
 
     # ---- queries ----
