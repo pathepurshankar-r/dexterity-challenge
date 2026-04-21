@@ -1,79 +1,125 @@
-"""Phase 1 naive agent — proves the /start → /place → /stop loop works end to end.
+"""Run a heuristic agent against the live Dexterity API.
 
-Places every box flat on the floor in a left-to-right row, bumping to a new row
-when the current row fills across the truck width. No rotation, no packing
-logic. Expect 3–8 % density — that's fine, the point is plumbing.
+Supports ``--agent naive|dblf`` (more variants in later phases). Each step:
+
+    1. Get the current box from the API response.
+    2. Rebuild a local SimState by replaying the API's placed_boxes list
+       through apply_placement — this gives the agent the same view it would
+       have during sim-only runs.
+    3. Ask the agent for (position, quaternion) or None for /stop.
+    4. Send /place (or /stop), log everything, continue.
+
+In compete mode, API-returned positions are post-settlement; we best-effort
+replay them, skipping any that our discretised sim refuses (rare, but
+possible — a physics-settled box may land in a way our cell grid thinks
+overlaps).
 """
 from __future__ import annotations
 
 import argparse
+from typing import Any, Callable
 
 from src.api.client import DexterityAPIError, DexterityClient
 from src.api.logging import GameLogger
+from src.sim.simulator import SimState, apply_placement
 
-TRUCK_DEPTH = 2.0
-TRUCK_WIDTH = 2.6
-TRUCK_HEIGHT = 2.75
-IDENTITY_QUAT = [1.0, 0.0, 0.0, 0.0]
+AGENT_FACTORIES: dict[str, Callable[[], Any]] = {}
 
 
-def naive_floor_position(
-    dims: list[float], cursor: tuple[float, float, float]
-) -> tuple[list[float] | None, tuple[float, float, float]]:
-    """Return (center_position, new_cursor) or (None, cursor) if box won't fit."""
-    length, width, height = dims
-    x, y, row_max_length = cursor
-    if y + width > TRUCK_WIDTH:
-        x = x + row_max_length
-        y = 0.0
-        row_max_length = 0.0
-    if x + length > TRUCK_DEPTH:
-        return None, cursor
-    center = [x + length / 2.0, y + width / 2.0, height / 2.0]
-    new_cursor = (x, y + width, max(row_max_length, length))
-    return center, new_cursor
+def _register() -> None:
+    from src.heuristic.agent import ExtremePointsDBLFAgent
+    from src.heuristic.naive import NaiveFloorAgent
+
+    AGENT_FACTORIES["naive"] = NaiveFloorAgent
+    AGENT_FACTORIES["dblf"] = ExtremePointsDBLFAgent
 
 
-def run(mode: str = "dev", max_boxes: int | None = None) -> float:
+_register()
+
+
+def _state_from_placed_boxes(placed_boxes: list[dict]) -> SimState:
+    state = SimState()
+    for pb in placed_boxes:
+        try:
+            apply_placement(
+                state,
+                pb["id"],
+                pb["dimensions"],
+                pb["position"],
+                pb["orientation_wxyz"],
+            )
+        except Exception:
+            # Best-effort replay; compete-mode settling can occasionally leave a
+            # position our cell sim rejects. Skip and continue so the next step
+            # still gets a mostly-correct view.
+            continue
+    return state
+
+
+def run(
+    agent_name: str = "naive",
+    mode: str = "dev",
+    max_boxes: int | None = None,
+) -> float:
+    if agent_name not in AGENT_FACTORIES:
+        raise ValueError(
+            f"unknown agent {agent_name!r}; choices={sorted(AGENT_FACTORIES)}"
+        )
+
     client = DexterityClient.from_env()
     stopped = client.stop_all_in_progress()
     if stopped:
         print(f"stopped {len(stopped)} in-progress games: {stopped}")
 
+    agent = AGENT_FACTORIES[agent_name]()
     start_resp = client.start(mode=mode)
     gid = start_resp["game_id"]
     print(
-        f"game {gid} started, mode={mode}, "
+        f"game {gid} agent={agent_name} mode={mode} "
         f"boxes_remaining={start_resp.get('boxes_remaining')}"
     )
 
     with GameLogger.create(mode=mode, game_id=gid) as log:
-        log.event("start", start_resp)
-        cursor = (0.0, 0.0, 0.0)
+        log.event("start", {**start_resp, "agent": agent_name})
+        placed_boxes: list[dict[str, Any]] = []
         current = start_resp.get("current_box")
         density = 0.0
         placed = 0
 
         while current is not None:
-            pos, new_cursor = naive_floor_position(current["dimensions"], cursor)
-            if pos is None:
-                log.event("stop_no_fit", {"cursor": cursor, "box": current})
+            state = _state_from_placed_boxes(placed_boxes)
+            action = agent(current, None, state)
+            if action is None:
+                log.event(
+                    "stop_no_action",
+                    {"placed": placed, "state_density": state.density},
+                )
                 resp = client.stop(gid)
                 log.event("stop_response", resp)
+                density = float(resp.get("density") or state.density)
                 break
+            pos, quat = action
             log.event(
                 "place_request",
-                {"box_id": current["id"], "position": pos, "orientation_wxyz": IDENTITY_QUAT},
+                {
+                    "box_id": current["id"],
+                    "position": list(pos),
+                    "orientation_wxyz": list(quat),
+                },
             )
             try:
-                resp = client.place(gid, current["id"], pos, IDENTITY_QUAT)
+                resp = client.place(gid, current["id"], list(pos), list(quat))
             except DexterityAPIError as e:
-                log.event("place_error", {"error": str(e), "code": e.code, "status": e.status})
+                log.event(
+                    "place_error",
+                    {"error": str(e), "code": e.code, "status": e.status},
+                )
                 raise
             log.event("place_response", resp)
-            density = float(resp.get("density", 0.0) or 0.0)
+
+            placed_boxes = resp.get("placed_boxes") or placed_boxes
+            density = float(resp.get("density") or 0.0)
             placed += 1
-            cursor = new_cursor
 
             if resp.get("game_status") != "in_progress":
                 break
@@ -89,11 +135,12 @@ def run(mode: str = "dev", max_boxes: int | None = None) -> float:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Naive heuristic runner (Phase 1 smoke agent)")
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--agent", choices=sorted(AGENT_FACTORIES), default="naive")
     ap.add_argument("--mode", choices=["dev", "compete"], default="dev")
     ap.add_argument("--max-boxes", type=int, default=None)
     args = ap.parse_args()
-    run(mode=args.mode, max_boxes=args.max_boxes)
+    run(args.agent, args.mode, args.max_boxes)
 
 
 if __name__ == "__main__":

@@ -1,7 +1,8 @@
 """Unit tests for the naive floor-packing geometry helper."""
 from __future__ import annotations
 
-from src.run.play_heuristic import TRUCK_DEPTH, TRUCK_WIDTH, naive_floor_position
+from src.heuristic.naive import naive_floor_position
+from src.sim.heightmap import TRUCK_DEPTH, TRUCK_WIDTH
 
 
 def test_first_box_placed_at_row_start():
