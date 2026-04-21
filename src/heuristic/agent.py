@@ -25,7 +25,22 @@ from src.heuristic.scorer import rank_candidates
 
 @dataclass
 class ExtremePointsDBLFAgent:
-    """Stateless — derives EPs from the placed-box history on every call."""
+    """Extreme-Points + front-anchored Deepest-Bottom-Left tiebreak.
+
+    Tiebreak changed from the textbook ``(z_base, x_base, y_base)`` to
+    ``(z_base, x_right_face, y_base)``. Rationale: the API's density
+    formula uses ``max_x_reached`` in the denominator, so every millimetre
+    the pack extends forward costs density directly. The original
+    ``x_base`` tiebreak only cares about where a box *starts*, but two
+    candidates starting at the same x can have very different *right*
+    faces (e.g., long-axis-along-x vs short-axis-along-x). Sorting on
+    ``x_right_face`` picks the one that reaches forward the least —
+    minimises denominator growth. In compete mode we saw ``max_x`` climb
+    to 2.0 m (full truck depth) in just 87 placements because physics
+    drifts each placed box forward a few mm and DBLF re-anchored on the
+    drifted EP; the x1 tiebreak pulls candidates back toward the front
+    wall even when the EP drifts.
+    """
 
     def reset(self) -> None:  # parity with stateful agents
         return None
@@ -42,9 +57,12 @@ class ExtremePointsDBLFAgent:
 
     @staticmethod
     def _pick(candidates: list[Candidate]) -> Candidate:
+        # (z_base, x_right_face, y_base) — floor first, then front-anchored,
+        # then left-anchored. Among orientations at the same EP, the one with
+        # the smallest world x-extent wins (short side of the box facing depth).
         return min(
             candidates,
-            key=lambda c: (c.aabb[2], c.aabb[0], c.aabb[1]),
+            key=lambda c: (c.aabb[2], c.aabb[3], c.aabb[1]),
         )
 
 

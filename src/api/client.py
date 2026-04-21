@@ -49,6 +49,12 @@ class ValidationError(DexterityAPIError):
     pass
 
 
+class DuplicatePlacement(DexterityAPIError):
+    """HTTP 409 — the server reports the same box was already placed. Seen in
+    compete mode when a retry of a partially-committed /place reaches the
+    server after the first attempt took effect. Never retry /place."""
+
+
 class ServerError(DexterityAPIError):
     pass
 
@@ -57,6 +63,7 @@ _ERROR_MAP: dict[int, type[DexterityAPIError]] = {
     400: InvalidBoxId,
     401: InvalidAPIKey,
     404: GameNotFound,
+    409: DuplicatePlacement,
     422: ValidationError,
     429: RateLimited,
 }
@@ -86,22 +93,41 @@ class DexterityClient:
 
     # -------- HTTP core --------
 
-    def _request(self, method: str, path: str, *, json: Any = None, params: Any = None) -> dict:
+    def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        json: Any = None,
+        params: Any = None,
+        retry_safe: bool = True,
+    ) -> dict:
+        """Send one request with optional retries.
+
+        ``retry_safe=True`` (default) retries on 5xx and network exceptions,
+        appropriate for idempotent reads (GET /health, /my-games, /status).
+        ``retry_safe=False`` makes a single attempt — use for /place and /stop,
+        which are non-idempotent: a retry can double-commit, producing a 409
+        duplicate_placement or silently stopping the wrong game.
+        """
         url = f"{self.base_url.rstrip('/')}{path}"
+        max_attempts = (self.max_retries + 1) if retry_safe else 1
         last_exc: Exception | None = None
-        for attempt in range(self.max_retries + 1):
+        for attempt in range(max_attempts):
             try:
                 resp = self.session.request(
                     method, url, json=json, params=params, timeout=self.timeout
                 )
             except requests.RequestException as e:
                 last_exc = e
-                if attempt >= self.max_retries:
-                    raise ServerError(f"network error after {attempt + 1} attempts: {e}") from e
+                if attempt >= max_attempts - 1:
+                    raise ServerError(
+                        f"network error after {attempt + 1} attempts: {e}"
+                    ) from e
                 time.sleep(2**attempt)
                 continue
 
-            if resp.status_code in RETRY_STATUSES and attempt < self.max_retries:
+            if resp.status_code in RETRY_STATUSES and attempt < max_attempts - 1:
                 time.sleep(2**attempt)
                 continue
 
@@ -162,6 +188,8 @@ class DexterityClient:
         position: list[float],
         orientation_wxyz: list[float],
     ) -> dict:
+        # Non-idempotent: retrying a partially-committed place produces a
+        # 409 duplicate_placement. Single attempt, propagate the exception.
         return self._request(
             "POST",
             "/place",
@@ -172,14 +200,19 @@ class DexterityClient:
                 "orientation_wxyz": list(orientation_wxyz),
                 "api_key": self.api_key,
             },
+            retry_safe=False,
         )
 
     def status(self, game_id: str) -> dict:
         return self._request("GET", f"/status/{game_id}", params={"api_key": self.api_key})
 
     def stop(self, game_id: str) -> dict:
+        # Non-idempotent server-side (stopping a stopped game 404s); don't retry.
         return self._request(
-            "POST", "/stop", json={"game_id": game_id, "api_key": self.api_key}
+            "POST",
+            "/stop",
+            json={"game_id": game_id, "api_key": self.api_key},
+            retry_safe=False,
         )
 
     def my_games(self, mode: str | None = None, status: str | None = None) -> dict:

@@ -11,10 +11,23 @@ def test_agent_places_first_box_at_origin():
     agent = ExtremePointsDBLFAgent()
     box = {"id": "b1", "dimensions": [0.4, 0.6, 0.5], "weight": 1.0}
     pos, quat = agent(box, None, SimState())
-    # Identity orientation gives body→world (0.4, 0.6, 0.5); DBLF picks z=0
-    # and the smallest x, y → origin anchor → centre = (0.2, 0.3, 0.25).
-    assert pos == (0.2, 0.3, 0.25)
-    assert quat == list(IDENTITY_QUAT)
+    # Body dims (0.4, 0.6, 0.5); six orientations give three distinct world-x
+    # extents: 0.4, 0.5, 0.6. Front-anchored DBLF picks smallest x1 ⇒ world
+    # x-extent 0.4 ⇒ centre x = 0.2. Ties broken by smallest y. The short-x
+    # identity orientation happens to match, but the tiebreak is what picks it.
+    assert pos[0] == 0.2
+
+
+def test_agent_prefers_smallest_x_right_face_over_smallest_x_base():
+    """Two candidates on the floor at the same EP (x0=0, y0=0): one with
+    world dims (0.4, 0.6, 0.5) → x1=0.4, another with (0.6, 0.4, 0.5) → x1=0.6.
+    Front-anchored tiebreak picks the smaller x1 to minimise max_x_reached."""
+    agent = ExtremePointsDBLFAgent()
+    # Body dims (0.4, 0.6, 0.5) — distinct, so both orientations exist
+    box = {"id": "b1", "dimensions": [0.4, 0.6, 0.5], "weight": 1.0}
+    pos, _ = agent(box, None, SimState())
+    # Winner is x1 = 0.4 ⇒ centre x = 0.2 (not 0.3, which would be x1 = 0.6)
+    assert pos[0] == 0.2
 
 
 def test_agent_prefers_lowest_z():

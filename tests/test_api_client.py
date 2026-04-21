@@ -194,3 +194,62 @@ def test_base_class_fallback_for_unknown_4xx():
     with pytest.raises(DexterityAPIError) as ei:
         _client(max_retries=0).start()
     assert ei.value.status == 418
+
+
+@responses.activate
+def test_409_duplicate_placement_raises_typed():
+    from src.api.client import DuplicatePlacement
+
+    responses.add(
+        responses.POST,
+        f"{BASE}/place",
+        json={"detail": {"error": "duplicate_placement",
+                         "message": "This box was already placed by a concurrent request."}},
+        status=409,
+    )
+    with pytest.raises(DuplicatePlacement) as ei:
+        _client().place("g1", "b1", [0, 0, 0], [1, 0, 0, 0])
+    assert ei.value.code == "duplicate_placement"
+    assert ei.value.status == 409
+
+
+@responses.activate
+def test_place_does_not_retry_on_5xx(mocker):
+    """Place is non-idempotent — a retry would double-commit. Single attempt."""
+    mocker.patch("src.api.client.time.sleep")
+    responses.add(responses.POST, f"{BASE}/place", json={"detail": {}}, status=503)
+    with pytest.raises(Exception):
+        _client(max_retries=3).place("g1", "b1", [0, 0, 0], [1, 0, 0, 0])
+    assert len(responses.calls) == 1  # no retries
+
+
+@responses.activate
+def test_place_does_not_retry_on_connection_error(mocker):
+    import requests
+
+    mocker.patch("src.api.client.time.sleep")
+    responses.add(
+        responses.POST,
+        f"{BASE}/place",
+        body=requests.ConnectionError("kaboom"),
+    )
+    with pytest.raises(Exception):
+        _client(max_retries=3).place("g1", "b1", [0, 0, 0], [1, 0, 0, 0])
+    assert len(responses.calls) == 1  # no retries
+
+
+@responses.activate
+def test_stop_does_not_retry():
+    responses.add(responses.POST, f"{BASE}/stop", json={"detail": {}}, status=503)
+    with pytest.raises(Exception):
+        _client(max_retries=3).stop("g1")
+    assert len(responses.calls) == 1
+
+
+@responses.activate
+def test_health_still_retries(mocker):
+    """Idempotent GET stays retry-safe."""
+    mocker.patch("src.api.client.time.sleep")
+    responses.add(responses.GET, f"{BASE}/health", json={}, status=503)
+    responses.add(responses.GET, f"{BASE}/health", json={"status": "ok"})
+    assert _client(max_retries=2).health() == {"status": "ok"}
