@@ -16,6 +16,70 @@ import numpy as np
 from src.sim.heightmap import DEFAULT_SUPPORT_TOL_M, Heightmap
 
 
+DEFAULT_SUPPORT_MIN = 0.80
+DEFAULT_OVERHANG_MAX = 0.20
+
+
+def is_stable_strict(
+    heightmap: Heightmap,
+    x0: float,
+    y0: float,
+    x1: float,
+    y1: float,
+    z_base: float,
+    tol_m: float = DEFAULT_SUPPORT_TOL_M,
+    support_min: float = DEFAULT_SUPPORT_MIN,
+    overhang_max: float = DEFAULT_OVERHANG_MAX,
+) -> tuple[bool, str]:
+    """Three-condition stability check used during RL training.
+
+    Returns ``(is_stable, reason)`` where reason is one of:
+
+    * ``ok``
+    * ``floor`` — box sits on the floor (always stable)
+    * ``insufficient_support`` — support fraction < ``support_min``
+    * ``com_outside_hull`` — COM projection outside support hull
+    * ``no_support_cells`` — zero supporting cells found
+    * ``overhang_x`` / ``overhang_y`` — support footprint doesn't reach
+      within ``overhang_max * min(box_length, box_width)`` of each side
+
+    Strict checks reject more placements than the real physics engine
+    would, which is the correct direction for a safety filter — we want
+    the policy to avoid marginal placements that *might* cascade under
+    real physics.
+    """
+    if z_base <= tol_m:
+        return True, "floor"
+
+    support_frac = heightmap.support_fraction(x0, y0, x1, y1, z_base, tol_m)
+    if support_frac < support_min:
+        return False, "insufficient_support"
+
+    if not is_stable(heightmap, x0, y0, x1, y1, z_base, tol_m):
+        return False, "com_outside_hull"
+
+    mask = heightmap.support_mask(x0, y0, x1, y1, z_base, tol_m)
+    if mask.size == 0 or not mask.any():
+        return False, "no_support_cells"
+
+    ii, jj = np.where(mask)
+    res = heightmap.resolution_m
+    supp_x_min = x0 + int(ii.min()) * res
+    supp_x_max = x0 + (int(ii.max()) + 1) * res
+    supp_y_min = y0 + int(jj.min()) * res
+    supp_y_max = y0 + (int(jj.max()) + 1) * res
+
+    box_len = x1 - x0
+    box_wid = y1 - y0
+    max_overhang = overhang_max * min(box_len, box_wid)
+
+    if (supp_x_min - x0) > max_overhang or (x1 - supp_x_max) > max_overhang:
+        return False, "overhang_x"
+    if (supp_y_min - y0) > max_overhang or (y1 - supp_y_max) > max_overhang:
+        return False, "overhang_y"
+    return True, "ok"
+
+
 def is_stable(
     heightmap: Heightmap,
     x0: float,

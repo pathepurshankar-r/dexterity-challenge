@@ -109,6 +109,8 @@ def apply_placement(
     *,
     enforce_stability: bool = False,
     bounds_tol_m: float = 1e-6,
+    settle_noise_sigma: tuple[float, float, float] | None = None,
+    rng: "np.random.Generator | None" = None,
 ) -> PlacedBox:
     """Apply a placement in-place. Raises PlacementError on any violation.
 
@@ -128,6 +130,13 @@ def apply_placement(
     wdx, wdy, wdz = orient.rotated_dims(body)
 
     cx, cy, cz = (float(position[0]), float(position[1]), float(position[2]))
+    if settle_noise_sigma is not None:
+        if rng is None:
+            rng = np.random.default_rng()
+        sx, sy, sz = settle_noise_sigma
+        cx += float(rng.normal(0.0, sx))
+        cy += float(rng.normal(0.0, sy))
+        cz += float(rng.normal(0.0, sz))
     x0, y0, z0 = cx - wdx / 2, cy - wdy / 2, cz - wdz / 2
     x1, y1, z1 = cx + wdx / 2, cy + wdy / 2, cz + wdz / 2
 
