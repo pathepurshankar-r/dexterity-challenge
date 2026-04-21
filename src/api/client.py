@@ -17,11 +17,13 @@ from dotenv import load_dotenv
 load_dotenv()
 
 DEFAULT_BASE_URL = "https://dexterity.ai/challenge/api"
-# Compete-mode /place response time grows with game state — server self-reports
-# physics at ~150 ms, but end-to-end wall time balloons to 8 – 20 s by the 70th
-# placement (network/queue-side, not physics). The 30 s default cuts us off
-# right at the cliff; 120 s lets slow responses complete.
-DEFAULT_TIMEOUT = 120.0
+# 30 s timeout is deliberate. Compete-mode /place response time grows with
+# per-game state; when the server is taking > 30 s to respond, physics is
+# typically in the middle of a cascading settle that would have caused an
+# `unstable` termination anyway. Bailing at 30 s and accepting the game as
+# over locked in the pre-cascade density (~0.17-0.21); waiting 120 s let
+# cascades complete and dropped density to ~0.12 with explicit unstable.
+DEFAULT_TIMEOUT = 30.0
 DEFAULT_RETRIES = 3
 RETRY_STATUSES = {500, 502, 503, 504}
 
