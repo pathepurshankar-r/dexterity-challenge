@@ -82,8 +82,13 @@ class MultiCriteriaAgent:
     top_k: int = 5
     lambda_: float = 0.5
     stop_window: int = 5
-    stop_peak_drop: float = 0.03
-    stop_min_placements: int = 20  # don't /stop during the noisy early game
+    # Default /stop disabled — the real API sequence is 900+ boxes and density
+    # fluctuates substantially during the first ~100 placements before the
+    # pack stabilises. Lower this from 1.0 to enable (0.03 is the plan's
+    # suggested value; pair it with a much larger stop_min_placements like 200).
+    stop_peak_drop: float = 1.0
+    stop_min_placements: int = 50
+    max_candidates: int = 64  # DBLF pre-filter cap, see scorer.rank_candidates
     _history: list[float] = field(default_factory=list, repr=False)
     _peak: float = field(default=0.0, repr=False)
 
@@ -111,6 +116,7 @@ class MultiCriteriaAgent:
                 state, cur_dims, next_dims, self.weights,
                 top_k=self.top_k, lambda_=self.lambda_,
                 support_threshold=self.support_threshold,
+                max_candidates=self.max_candidates,
             )
         else:
             candidates = generate_candidates(state, cur_dims)
@@ -118,6 +124,7 @@ class MultiCriteriaAgent:
                 state, candidates, self.weights,
                 support_threshold=self.support_threshold,
                 next_box_dims=next_dims,
+                max_candidates=self.max_candidates,
             )
             best = ranked[0][1] if ranked else None
 

@@ -1,0 +1,88 @@
+{
+  "n_sequences": 4,
+  "n_iters": 30,
+  "baseline_density": 0.06100041430270249,
+  "best_density": 0.1071799613866013,
+  "best_weights": {
+    "surface_contact": 1.727858844094622,
+    "wasted_volume": 1.1736282279684807,
+    "support": 1.1104198210055625,
+    "height_variance": 1.9610333012945373,
+    "corner_bonus": 0.07278407522297159,
+    "low_z_bonus": 0.043273019710048155,
+    "front_anchor": 2.8830938407188333,
+    "next_box_fit": 0.36994388279487667
+  },
+  "settings": {
+    "support_threshold": 0.7,
+    "top_k": 1,
+    "lambda_": 0.0
+  },
+  "top5": [
+    {
+      "density": 0.1071799613866013,
+      "weights": {
+        "surface_contact": 1.727858844094622,
+        "wasted_volume": 1.1736282279684807,
+        "support": 1.1104198210055625,
+        "height_variance": 1.9610333012945373,
+        "corner_bonus": 0.07278407522297159,
+        "low_z_bonus": 0.043273019710048155,
+        "front_anchor": 2.8830938407188333,
+        "next_box_fit": 0.36994388279487667
+      }
+    },
+    {
+      "density": 0.09150892583595081,
+      "weights": {
+        "surface_contact": 0.7158477858456606,
+        "wasted_volume": 2.90262075087043,
+        "support": 2.40953840783961,
+        "height_variance": 0.8959391428711407,
+        "corner_bonus": 0.16089163710507082,
+        "low_z_bonus": 0.6401092093450915,
+        "front_anchor": 1.5238219275617217,
+        "next_box_fit": 1.8656676484538135
+      }
+    },
+    {
+      "density": 0.0890574372229279,
+      "weights": {
+        "surface_contact": 2.1519724299331116,
+        "wasted_volume": 0.007072694158061665,
+        "support": 2.4681942315942473,
+        "height_variance": 1.0566919537195856,
+        "corner_bonus": 0.19556868360131863,
+        "low_z_bonus": 0.23780778956949167,
+        "front_anchor": 1.9477962746884607,
+        "next_box_fit": 1.7473076478006846
+      }
+    },
+    {
+      "density": 0.07914999141338103,
+      "weights": {
+        "surface_contact": 1.2432539648317418,
+        "wasted_volume": 1.952498586790035,
+        "support": 0.004572665570160561,
+        "height_variance": 0.3846190824893516,
+        "corner_bonus": 0.6688033813250032,
+        "low_z_bonus": 0.47883192037191713,
+        "front_anchor": 1.9121982033879008,
+        "next_box_fit": 0.7572961406461889
+      }
+    },
+    {
+      "density": 0.07551527683777078,
+      "weights": {
+        "surface_contact": 1.414876245288864,
+        "wasted_volume": 1.2297161869726638,
+        "support": 1.7073382185728407,
+        "height_variance": 1.0172002601252663,
+        "corner_bonus": 0.6228920020004136,
+        "low_z_bonus": 0.7143033651805257,
+        "front_anchor": 2.512983523106937,
+        "next_box_fit": 0.5018653296442741
+      }
+    }
+  ]
+}

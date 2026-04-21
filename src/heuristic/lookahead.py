@@ -29,6 +29,7 @@ def pick_with_lookahead(
     top_k: int = 5,
     lambda_: float = 0.5,
     support_threshold: float = 0.7,
+    max_candidates: int | None = 64,
 ) -> Candidate | None:
     """Return the candidate with the best (current + λ·best-next) score, or
     None if no candidate satisfies the support threshold.
@@ -38,6 +39,7 @@ def pick_with_lookahead(
         state, current_candidates, weights,
         support_threshold=support_threshold,
         next_box_dims=next_box_dims,
+        max_candidates=max_candidates,
     )
     if not ranked_now:
         return None
@@ -54,16 +56,11 @@ def pick_with_lookahead(
             apply_placement(
                 fork,
                 "lookahead_box",
-                # use the current box's body dims; orientation picks world dims.
-                # We recover body dims by inverting the perm.
                 _body_dims_from_candidate(cand, current_box_dims),
                 cand.position,
                 list(cand.orientation.quaternion),
             )
         except Exception:
-            # apply_placement may reject a candidate in the fork even though
-            # generate_candidates let it through (e.g., support threshold with
-            # enforce_stability). Skip and continue.
             continue
 
         next_cands = generate_candidates(fork, next_box_dims)
@@ -71,6 +68,7 @@ def pick_with_lookahead(
             fork, next_cands, weights,
             support_threshold=support_threshold,
             next_box_dims=None,
+            max_candidates=max_candidates,
         )
         best_next = ranked_next[0][0] if ranked_next else 0.0
         combined = cur_score + lambda_ * best_next

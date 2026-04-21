@@ -61,15 +61,29 @@ def test_stop_triggered_on_peak_density_drop():
 
 
 def test_stop_does_not_trigger_in_early_game():
-    """With default stop_min_placements, early density fluctuations shouldn't
-    trip /stop — the pack is still warming up."""
-    agent = MultiCriteriaAgent()  # defaults: stop_min_placements=20
-    agent._history.extend([0.5, 0.6, 0.4, 0.3, 0.2])
+    """Enable /stop with a small min-placements so we can hit the guard
+    cleanly. The early-game test priming stays below the guard, so /stop
+    must not fire."""
+    agent = MultiCriteriaAgent(
+        stop_peak_drop=0.02, stop_window=3, stop_min_placements=20
+    )
+    agent._history.extend([0.5, 0.6, 0.4, 0.3, 0.2])  # only 5 < 20
     agent._peak = 0.6
     state = _fake_state_with_density(0.2)
     box = {"id": "b", "dimensions": [0.3, 0.3, 0.3], "weight": 1.0}
     action = agent(box, None, state)
     assert action is not None
+
+
+def test_stop_disabled_by_default():
+    """The shipped default has stop_peak_drop=1.0, so /stop should never fire
+    no matter how much density has dropped from the peak."""
+    agent = MultiCriteriaAgent()  # stop_peak_drop=1.0 default
+    agent._history.extend([0.0] * 500)  # well past any min-placements guard
+    agent._peak = 0.9
+    state = _fake_state_with_density(0.0)
+    box = {"id": "b", "dimensions": [0.3, 0.3, 0.3], "weight": 1.0}
+    assert agent(box, None, state) is not None
 
 
 def test_scorer_agent_runs_a_full_synthetic_game():

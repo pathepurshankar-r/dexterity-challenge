@@ -1,0 +1,25 @@
+candidates:
+  max_candidates: 256
+scorer:
+  weights:
+    surface_contact: 1.727858844094622
+    wasted_volume: 1.1736282279684807
+    support: 1.1104198210055625
+    height_variance: 1.9610333012945373
+    corner_bonus: 0.07278407522297159
+    low_z_bonus: 0.043273019710048155
+    front_anchor: 2.8830938407188333
+    next_box_fit: 0.36994388279487667
+  support_threshold: 0.7
+lookahead:
+  top_k: 1
+  lambda_: 0.0
+stop:
+  peak_drop_threshold: 1.0
+  window: 5
+  min_placements: 50
+_meta:
+  baseline_density: 0.06100041430270249
+  tuned_density: 0.1071799613866013
+  n_sequences: 4
+  n_iters: 30

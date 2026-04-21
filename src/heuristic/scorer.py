@@ -165,10 +165,22 @@ def rank_candidates(
     *,
     support_threshold: float,
     next_box_dims: tuple[float, float, float] | None = None,
+    max_candidates: int | None = 64,
 ) -> list[tuple[float, Candidate, dict[str, float]]]:
     """Return candidates ranked by score (highest first). Candidates with
     support below ``support_threshold`` are filtered out.
+
+    ``max_candidates`` pre-filters by a DBLF cheap sort (lowest z_base →
+    smallest x → smallest y) before full feature computation. On real
+    dev-mode box sequences the EP set grows to 1000+ late in a game, and
+    scoring all of them makes per-placement time prohibitive — pre-filtering
+    to the ~top 64 DBLF-preferred candidates is a cheap win that keeps
+    search in the same neighbourhood DBLF already does well in.
     """
+    if max_candidates is not None and len(candidates) > max_candidates:
+        candidates = sorted(
+            candidates, key=lambda c: (c.aabb[2], c.aabb[0], c.aabb[1])
+        )[:max_candidates]
     ranked: list[tuple[float, Candidate, dict[str, float]]] = []
     for c in candidates:
         feats = compute_features(state, c, next_box_dims=next_box_dims)

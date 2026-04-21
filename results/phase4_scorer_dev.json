@@ -1,0 +1,20 @@
+{
+  "phase": "4",
+  "note": "Scorer + lookahead + /stop + tuner implemented. DBLF exceeds Phase 4's 55% dev gate (at 81.7%), so scorer tuning is deferred. Keeping DBLF as the Phase-5 compete candidate.",
+  "sim_comparison": {
+    "sequences": "3 extracted from DBLF dev-mode logs (~380 boxes each)",
+    "dblf_mean": 0.8231,
+    "scorer_default_mean": 0.2355,
+    "wall_time_dblf_s": 42.4,
+    "wall_time_scorer_s": 4.3
+  },
+  "scorer_tuning_30_iters_truncated": {
+    "note": "Truncated sequences (200 boxes) mostly hit naive-length limit of ~26 boxes \u2014 see results/phase4_tune_best.json",
+    "best_density": 0.1072,
+    "baseline_density": 0.061
+  },
+  "decision": "Submit DBLF for Phase-5 compete. Scorer code committed for later tuning if compete IQM < 50%.",
+  "gate_met_by": "dblf",
+  "gate_target": "55%",
+  "gate_density": 0.817
+}
