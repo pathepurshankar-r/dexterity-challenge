@@ -17,11 +17,12 @@ set -euo pipefail
 cd "$HOME/dexterity-challenge"
 
 module purge
-module load anaconda3/2024.06
 module load cuda/12.1.1
 
-source "$(conda info --base)/etc/profile.d/conda.sh"
-conda activate dexterity-gopt
+# uv venv created on Explorer (login node's conda solver OOMs on heavy
+# torch/cuda deps — uv+pip is lighter and gives the same result).
+export PATH="$HOME/.local/bin:$PATH"
+source .venv/bin/activate
 
 # W&B credentials — .env is sourced if present (gitignored)
 if [[ -f .env ]]; then

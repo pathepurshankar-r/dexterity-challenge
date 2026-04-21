@@ -15,11 +15,10 @@ set -euo pipefail
 cd "$HOME/dexterity-challenge"
 
 module purge
-module load anaconda3/2024.06
 module load cuda/12.1.1
 
-source "$(conda info --base)/etc/profile.d/conda.sh"
-conda activate dexterity-gopt
+export PATH="$HOME/.local/bin:$PATH"
+source .venv/bin/activate
 
 if [[ -f .env ]]; then
     set -a; source .env; set +a
