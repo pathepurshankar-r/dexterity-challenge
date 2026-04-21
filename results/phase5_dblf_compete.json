@@ -12,11 +12,91 @@
       "density": 0.1368470160912065,
       "termination": "api_error:None",
       "wall_time_s": 242.06
+    },
+    {
+      "game_id": "g_9fa9220c457a",
+      "mode": "compete",
+      "agent": "dblf",
+      "placed": 57,
+      "density": 0.12231349225814654,
+      "termination": "unstable",
+      "wall_time_s": 157.19
+    },
+    {
+      "game_id": "g_d2389a27e162",
+      "mode": "compete",
+      "agent": "dblf",
+      "placed": 63,
+      "density": 0.13012240702734718,
+      "termination": "api_error:None",
+      "wall_time_s": 240.07
+    },
+    {
+      "game_id": "g_5fa126f02784",
+      "mode": "compete",
+      "agent": "dblf",
+      "placed": 92,
+      "density": 0.19729900986635157,
+      "termination": "api_error:None",
+      "wall_time_s": 426.47
+    },
+    {
+      "game_id": "g_827835877932",
+      "mode": "compete",
+      "agent": "dblf",
+      "placed": 61,
+      "density": 0.11979716984875512,
+      "termination": "unstable",
+      "wall_time_s": 192.41
+    },
+    {
+      "game_id": "g_c485ca340f6a",
+      "mode": "compete",
+      "agent": "dblf",
+      "placed": 57,
+      "density": 0.16846371703650617,
+      "termination": "unstable",
+      "wall_time_s": 168.92
+    },
+    {
+      "game_id": "g_248ca863dd5a",
+      "mode": "compete",
+      "agent": "dblf",
+      "placed": 53,
+      "density": 0.11908377857825798,
+      "termination": "unstable",
+      "wall_time_s": 130.73
+    },
+    {
+      "game_id": "g_ce1622abb23a",
+      "mode": "compete",
+      "agent": "dblf",
+      "placed": 75,
+      "density": 0.130917797998595,
+      "termination": "api_error:None",
+      "wall_time_s": 296.96
     }
   ],
-  "running_mean": 0.1368,
-  "running_iqm": 0.1368,
+  "running_mean": 0.1406,
+  "running_iqm": 0.1301,
   "completed_count": 0,
-  "unstable_count": 0,
-  "player_stop_count": 0
+  "unstable_count": 4,
+  "player_stop_count": 0,
+  "aborted": {
+    "game_index": 9,
+    "error": "You have 2 compete games in progress (max 2). Active game IDs: g_ce1622abb23a, g_5fa126f02784. Use GET /status/{game_id} to check game state, or POST /stop to finish a game before starting a new one.",
+    "code": "too_many_concurrent_games"
+  },
+  "summary": {
+    "n": 8,
+    "mean": 0.1406,
+    "median": 0.1305,
+    "stdev": 0.0279,
+    "min": 0.1191,
+    "max": 0.1973,
+    "iqm": 0.1301,
+    "completed": 0,
+    "unstable": 4,
+    "player_stop": 0
+  }
 }
