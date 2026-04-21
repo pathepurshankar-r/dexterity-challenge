@@ -41,11 +41,12 @@ AGENT_FACTORIES: dict[str, Callable[[], Agent]] = {}
 
 
 def _register_factories() -> None:
-    from src.heuristic.agent import ExtremePointsDBLFAgent
+    from src.heuristic.agent import ExtremePointsDBLFAgent, MultiCriteriaAgent
     from src.heuristic.naive import NaiveFloorAgent
 
     AGENT_FACTORIES["naive"] = NaiveFloorAgent
     AGENT_FACTORIES["dblf"] = ExtremePointsDBLFAgent
+    AGENT_FACTORIES["scorer"] = MultiCriteriaAgent
 
 
 _register_factories()
