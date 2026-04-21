@@ -31,6 +31,18 @@ wandb/
 *.pth
 *.onnx
 
+# RL training data (large, regenerable)
+data/bc_dataset.pkl
+data/bc_dataset.npz
+
+# Vendor runtime artefacts (GOPT writes these during training)
+vendor/GOPT/logs/
+vendor/GOPT/wandb/
+vendor/GOPT/checkpoints/
+vendor/GOPT/**/__pycache__/
+vendor/GOPT/.venv*/
+vendor/GOPT/_installed_versions.txt
+
 # Editors / OS
 .DS_Store
 Thumbs.db

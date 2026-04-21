@@ -21,10 +21,42 @@ import time
 from pathlib import Path
 from typing import Any
 
-from src.api.client import DexterityAPIError, DexterityClient
+from src.api.client import DexterityAPIError, DexterityClient, RateLimited
 from src.api.logging import GameLogger
 from src.run.play_heuristic import AGENT_FACTORIES, _state_from_placed_boxes
 from src.run.visualizer import GameVisualizer
+
+# Safety buffer below the server's 50/day compete cap. The autonomous loop
+# hits this guard and raises rather than silently exceeding the budget.
+COMPETE_SOFT_CAP = 45
+COMPETE_HARD_CAP = 50
+
+
+def check_compete_budget(client: DexterityClient, n_games: int) -> None:
+    """Raise RateLimited if ``n_games`` would breach the daily compete cap.
+
+    Uses the server's authoritative ``games_today`` count rather than any
+    local tally — avoids drift if other processes have run compete games.
+    Called at the start of a compete run; per-game checking would add a
+    round-trip per placement and isn't worth it.
+    """
+    info = client.my_games()
+    games_today = info["summary"].get("games_today", 0)
+    if games_today >= COMPETE_SOFT_CAP:
+        raise RateLimited(
+            f"compete soft cap reached ({games_today}/{COMPETE_HARD_CAP} used; "
+            f"soft cap {COMPETE_SOFT_CAP}). Budget resets daily.",
+            code="compete_soft_cap",
+            status=429,
+        )
+    if games_today + n_games > COMPETE_HARD_CAP:
+        headroom = COMPETE_HARD_CAP - games_today
+        raise RateLimited(
+            f"only {headroom} compete games left today ({games_today}/"
+            f"{COMPETE_HARD_CAP} used); you asked for {n_games}.",
+            code="compete_hard_cap",
+            status=429,
+        )
 
 
 def iqm(values: list[float]) -> float:
@@ -174,6 +206,14 @@ def main() -> None:
     stopped = client.stop_all_in_progress()
     if stopped:
         print(f"[setup] stopped {len(stopped)} in-progress games: {stopped}")
+
+    # Compete budget guard — raises if we'd exceed 45/day (soft) or 50 (hard).
+    if args.mode == "compete":
+        try:
+            check_compete_budget(client, args.games)
+        except RateLimited as e:
+            print(f"[setup] compete budget guard: {e}")
+            raise
 
     visualizer = None
     if not args.no_viz:
