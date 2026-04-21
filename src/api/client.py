@@ -17,7 +17,11 @@ from dotenv import load_dotenv
 load_dotenv()
 
 DEFAULT_BASE_URL = "https://dexterity.ai/challenge/api"
-DEFAULT_TIMEOUT = 30.0
+# Compete-mode /place response time grows with game state — server self-reports
+# physics at ~150 ms, but end-to-end wall time balloons to 8 – 20 s by the 70th
+# placement (network/queue-side, not physics). The 30 s default cuts us off
+# right at the cliff; 120 s lets slow responses complete.
+DEFAULT_TIMEOUT = 120.0
 DEFAULT_RETRIES = 3
 RETRY_STATUSES = {500, 502, 503, 504}
 
