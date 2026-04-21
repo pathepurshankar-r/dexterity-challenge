@@ -87,8 +87,17 @@ def apply_placement(
     orientation_wxyz: Quaternion | list[float],
     *,
     enforce_stability: bool = False,
+    bounds_tol_m: float = 1e-6,
 ) -> PlacedBox:
-    """Apply a placement in-place. Raises PlacementError on any violation."""
+    """Apply a placement in-place. Raises PlacementError on any violation.
+
+    ``bounds_tol_m`` widens the truck-bound and overlap checks. Dev-mode
+    parity replay uses the default (1 µm), compete-mode physics-settled
+    replay passes ``bounds_tol_m=5e-3`` (5 mm) to tolerate the contact slop
+    the real physics engine introduces — a settled box can sit 3 – 5 mm
+    below the floor or fractionally embed into a neighbour without being
+    physically unstable.
+    """
     orient = orientation_from_quat(orientation_wxyz)
     if orient is None:
         raise PlacementError(
@@ -102,7 +111,7 @@ def apply_placement(
     x1, y1, z1 = cx + wdx / 2, cy + wdy / 2, cz + wdz / 2
 
     hm = state.heightmap
-    eps = 1e-6
+    eps = bounds_tol_m
     if x0 < -eps or x1 > hm.depth_m + eps:
         raise PlacementError(
             f"box x-extent [{x0:.4f}, {x1:.4f}] outside truck depth [0, {hm.depth_m}]"

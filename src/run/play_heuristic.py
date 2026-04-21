@@ -21,9 +21,18 @@ from typing import Any, Callable
 
 from src.api.client import DexterityAPIError, DexterityClient
 from src.api.logging import GameLogger
-from src.sim.simulator import SimState, apply_placement
+from src.sim.simulator import SimState, apply_placement, orientation_from_quat
 
 AGENT_FACTORIES: dict[str, Callable[[], Any]] = {}
+
+# Compete-mode physics settles boxes with a few mm of slop; the replay has to
+# accept that. Widened bound tolerance + pre-clamp of centres keeps the sim's
+# view of the world consistent with what the API reports back.
+_SETTLING_SLOP_M = 5e-3
+
+# One-shot stderr warning per session if replay ever fails — useful to know
+# without spamming 400 lines during a game.
+_replay_warned_once = False
 
 
 def _register() -> None:
@@ -39,21 +48,63 @@ _register()
 
 
 def _state_from_placed_boxes(placed_boxes: list[dict]) -> SimState:
+    """Rebuild a SimState from the API's settled ``placed_boxes`` list.
+
+    Compete-mode physics can settle a box a few mm below the floor or a
+    fraction of a cell into a neighbour. We clamp each centre so the box
+    fits inside the truck and sits at or above the floor, then apply with a
+    widened bound tolerance. Replay failures (e.g. genuine overlap
+    post-settling) are silently skipped so the rest of the state is still
+    usable; a one-shot stderr line flags the condition globally.
+    """
+    global _replay_warned_once
     state = SimState()
+    hm = state.heightmap
+    failures = 0
+
     for pb in placed_boxes:
+        dims = pb.get("dimensions")
+        pos = pb.get("position")
+        quat = pb.get("orientation_wxyz")
+        if not (dims and pos and quat):
+            failures += 1
+            continue
+
+        orient = orientation_from_quat(quat)
+        if orient is None:
+            failures += 1
+            continue
+        wdx, wdy, wdz = orient.rotated_dims(tuple(dims))
+        cx, cy, cz = float(pos[0]), float(pos[1]), float(pos[2])
+        # Clamp so the AABB fits inside the truck. Don't clamp downward on z
+        # beyond "sitting on floor" — a physics-lifted box stays lifted.
+        cx = max(wdx / 2, min(hm.depth_m - wdx / 2, cx))
+        cy = max(wdy / 2, min(hm.width_m - wdy / 2, cy))
+        cz = max(wdz / 2, cz)
+
         try:
             apply_placement(
                 state,
-                pb["id"],
-                pb["dimensions"],
-                pb["position"],
-                pb["orientation_wxyz"],
+                pb.get("id", "?"),
+                dims,
+                [cx, cy, cz],
+                quat,
+                bounds_tol_m=_SETTLING_SLOP_M,
             )
         except Exception:
-            # Best-effort replay; compete-mode settling can occasionally leave a
-            # position our cell sim rejects. Skip and continue so the next step
-            # still gets a mostly-correct view.
+            failures += 1
             continue
+
+    if failures and not _replay_warned_once:
+        import sys
+
+        print(
+            f"[play_heuristic] warning: {failures}/{len(placed_boxes)} settled "
+            f"placed_boxes could not be replayed — subsequent decisions will plan "
+            f"against an incomplete state view. (this message appears once per process)",
+            file=sys.stderr,
+        )
+        _replay_warned_once = True
     return state
 
 
