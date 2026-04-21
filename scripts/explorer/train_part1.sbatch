@@ -2,7 +2,7 @@
 #SBATCH --job-name=dexterity-ppo
 #SBATCH --partition=gpu
 #SBATCH --account=bruce.maxwell
-#SBATCH --gres=gpu:h200:1                 # try H200 first; see fallback instructions below
+#SBATCH --gres=gpu:a100:1                 # try H200 first; see fallback instructions below
 #SBATCH --cpus-per-task=16
 #SBATCH --mem=32G
 #SBATCH --time=08:00:00                   # gpu partition max
@@ -10,8 +10,8 @@
 #SBATCH --error=logs/explorer/ppo_%j.err
 
 # If H200 unavailable/queued too long, resubmit with one of:
-#     sed -i 's/gpu:h200:1/gpu:a100:1/' scripts/explorer/train_part1.sbatch
-#     sed -i 's/gpu:h200:1/gpu:v100-sxm2:1/' scripts/explorer/train_part1.sbatch
+#     sed -i 's/gpu:a100:1/gpu:a100:1/' scripts/explorer/train_part1.sbatch
+#     sed -i 's/gpu:a100:1/gpu:v100-sxm2:1/' scripts/explorer/train_part1.sbatch
 
 set -euo pipefail
 cd "$HOME/dexterity-challenge"
