@@ -50,7 +50,8 @@ Thumbs.db
 *.swo
 .idea/
 .vscode/
-data/*.jsonl
-data/*.png
+# data/ artefacts: bc_dataset is large binary (ignored); box distribution
+# is small enough and valuable enough to commit so sessions don't re-scrape.
+data/bc_dataset.*
 # Scrape live log is huge + mostly warnings; JSON summary is enough
 results/phase6a_smoke.log
