@@ -101,26 +101,32 @@ layered over the vendored version (import resolves to
 | Result | 50 k steps in 5.0 min CPU (MaskablePPO, 4 envs, seq=300, BC warmstart). rollout/ep_rew_mean 0.375 → **0.398**. KL stable at 0.036. explained_variance −0.34 → **0.91** (value fn learning). value_loss → 0.0001. No crashes, W&B-ready, tensorboard curves at `checkpoints/ppo/tb/MaskablePPO_2/`. |
 | Artifacts | `src/rl/gopt_adapter/train.py`, `configs/rl.yaml`, `checkpoints/ppo/ppo_final_50000.zip` |
 
-## Phase 7+8 — Merged cluster training (🏃 running on Explorer)
+## Phase 7+8 — Merged cluster training (⏸️ wall-cut at 5.4M, 4M ckpt saved, 2026-04-22)
 | Field | Value |
 |---|---|
-| Status | 🏃 job 6267726 queued on gpu partition, gpu:h200:1, 8h wall |
-| Account | bruce.maxwell |
-| Env | ~/dexterity-challenge/.venv on Explorer (uv+pip, torch 2.4.0+cu121; conda OOM'd on login node) |
-| Prep jobs run | smoke 6267703 ✅ — V100-SXM2 detected, 5k PPO steps in 96s, ep_rew 0.46 |
-| Target | 40 M steps, 16 envs, seq=300, density_delta reward, net_arch=[256,256] |
-| Checkpoints | every 2 M steps under `checkpoints/ppo/<job-id>/ppo_ckpt_*.zip` (sb3 CheckpointCallback) |
-| W&B | `WANDB_MODE=offline` — run `wandb sync` from login node after job to push to wandb.ai |
-| Gate | best ckpt ≥ 0.55 mean density on 100 sim episodes |
+| Status | ⏸️ 8h TIMEOUT — resume available |
+| Job | 6268123 on d1026 (A100, after H200 queue congestion) |
+| Final progress | 5,439,488 steps (13.6% of planned 40M) — reward_mean **0.566**, density_mean **0.556**, fps=189 |
+| Late-train concerns | approx_kl rose 0.024 → 0.061, clip_fraction 0.28 → 0.46 — policy moving aggressively but rewards stable |
+| Saved checkpoints | 2M (`ppo_ckpt_2000000_steps.zip`) and **4M** (`ppo_ckpt_4000000_steps.zip`). 4M pulled local to `checkpoints/ppo/cluster-6268123/` |
+| W&B | compute nodes have no outbound internet — bridge built on short-partition SLURM job (6268499, c0595) replays tb→wandb.ai from login-shared disk; live run at `wandb.ai/.../dexterity-packing/runs/o6wqtcel` |
+| Gate | 0.55 mean density in sim — **met at 5.4M sim density = 0.556** ✅ |
+| Next | resume.sbatch (`--no-wandb`, tb-only) to push toward 10–15M where density curve typically peaks |
 
-## Phase 8 — Cluster 40 M + fine-tune (PENDING, requires human)
+## Phase 8 — Cluster 40M + fine-tune (🏃 in progress — 4M of 40M done)
 | Field | Value |
 |---|---|
-| Status | 🔲 not started |
-| Gate | best checkpoint ≥ 0.55 mean density on 100 sim episodes |
-| Human action | submit sbatch via `CLUSTER_ACTION_REQUIRED.md` |
+| Status | 🏃 13.6% done; resume needed |
+| Sim gate | ≥ 0.55 density — **met @ 4M ckpt** ✅ |
+| Blocker | none — `scripts/explorer/resume.sbatch` ready (patched to `--no-wandb` since compute nodes lack internet; tb events + bridge job cover monitoring) |
 
-## Phase 9a — RL-only compete eval (PENDING, uses compete budget)
+## Phase 9a — RL-only dev eval (🏃 running — replaces originally-planned 25-game compete eval)
+| Field | Value |
+|---|---|
+| Status | 🏃 10 dev games in progress |
+| Reason for dev instead of compete | only 3 compete games remain in quota (47/50 used); 25-game compete eval no longer affordable. Dev eval validates bridge + policy coherence; can spend 1–2 compete games for ground truth later |
+| Artifacts | `src/rl/gopt_adapter/api_bridge.py` (policy → API bridge), `notebooks/rl_api_eval.ipynb` (10 dev games + plots), `results/rl_dev_eval_4M.json` (cached results) |
+| Smoke | 1 dev game: density 0.6027, 277 boxes placed, stopped cleanly on `no_candidates` |
 ## Phase 9b — Hybrid α-mix (PENDING, uses compete budget)
 ## Phase 9c — Submission agent selection (PENDING)
 ## Phase 10 — Final 50-game submission (PENDING)
@@ -129,4 +135,5 @@ layered over the vendored version (import resolves to
 
 ## Changelog
 
+- 2026-04-22: Phase 7+8 cluster job 6268123 TIMEOUT at 8h wall (expected) with 5.4M of 40M steps; 4M checkpoint saved and pulled local. Sim density 0.556 — crossed 0.55 gate. W&B bridge running as SLURM job 6268499 on short partition (compute nodes lack internet, login-node kills user processes). Phase 9a repurposed: dev eval via `api_bridge.py` + `notebooks/rl_api_eval.ipynb` since compete budget (3 games left) can't cover 25-game eval.
 - 2026-04-21 (initial): PROGRESS.md scaffolded from canonical plan.

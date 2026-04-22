@@ -8,6 +8,16 @@ num_envs: 16
 seq_len: 300
 use_6_orientations: true
 
+# Stability-aware action mask (added 2026-04-22). The 2026-04-21 run
+# without this produced compete IQM 0.058 because the policy could
+# freely select geometrically-valid but physically-unstable placements.
+# Enforcing is_stable_strict at mask time prevents that mode from ever
+# being reinforced. 0.85 / 0.15 are looser than the 0.95 / 0.10 runtime
+# filter so the action space isn't starved during exploration.
+mask_enforces_stability: true
+mask_support_min: 0.85
+mask_overhang_max: 0.15
+
 # Reward — pick the winner from the Phase-7 A/B at small scale first
 # (see scripts/explorer/ab_reward.sbatch). Default is density_delta
 # because it's the simpler, already-validated formulation.

@@ -33,6 +33,7 @@ from src.rl.gopt_adapter.reward import (
 )
 from src.sim.heightmap import TRUCK_DEPTH, TRUCK_HEIGHT, TRUCK_WIDTH
 from src.sim.simulator import PlacementError, SimState, apply_placement
+from src.sim.stability import is_stable_strict
 
 K_PLACEMENT = 80  # GOPT default candidate count per step
 
@@ -57,6 +58,19 @@ class EnvConfig:
     heightmap_nx: int = 100
     heightmap_ny: int = 130
     invalid_action_penalty: float = -10.0
+    # Phase 6e's is_stable_strict is applied at the action-mask level when
+    # ``mask_enforces_stability`` is True. Disabled by default so
+    # pre-existing behavior / tests keep working; new training runs
+    # (post-sim-to-real-gap investigation, 2026-04-22) enable it via
+    # configs/rl_cluster.yaml so the policy never sees unstable (ems,
+    # ori) pairs as valid actions. Thresholds default to a loose 0.85 /
+    # 0.15 at training time — looser than the 0.95 / 0.10 runtime filter
+    # in api_bridge.py — so the policy has enough action-space breadth
+    # to explore while still being prevented from picking the worst
+    # cascade-prone placements.
+    mask_enforces_stability: bool = False
+    mask_support_min: float = 0.85
+    mask_overhang_max: float = 0.15
 
 
 class DexterityPackingEnv(gym.Env):
@@ -183,10 +197,16 @@ class DexterityPackingEnv(gym.Env):
             reward += compute_terminal_reward(self.state, self.reward_config)
         else:
             # Re-generate candidates for next obs; if none exist we end here.
+            # When the stability mask is enforced, we also bail if the
+            # mask admits no valid (ems, ori) pair — otherwise PPO would
+            # see an all-False mask on the next step and sample garbage.
             next_dims = self.box_queue[self.current_idx]["dimensions"]
             self._last_candidates = self._gen_and_cap(next_dims)
             if not self._last_candidates:
                 terminated = True
+            elif self.config.mask_enforces_stability:
+                if not self._action_mask(self._last_candidates).any():
+                    terminated = True
 
         return self._build_obs(), float(reward), terminated, truncated, info
 
@@ -267,10 +287,19 @@ class DexterityPackingEnv(gym.Env):
         return out
 
     def _action_mask(self, candidates: list[Candidate]) -> np.ndarray:
-        """True where (ems_idx, ori_idx) would pair validly. For the Phase-6c
-        sidestep, the mask is true for every candidate the EP generator
-        emits against every orientation already — candidates themselves
-        already encode orientation."""
+        """True where (ems_idx, ori_idx) would pair validly.
+
+        Geometric validity: the candidate at ``ems_idx`` was emitted by
+        the EP generator and its orientation is the one at ``ori_idx``
+        (or the fallback column 0 if the orientation isn't in our enum).
+
+        Physical validity (when ``config.mask_enforces_stability``):
+        also runs ``is_stable_strict`` and zeroes out any cell where the
+        placement would fail the support / overhang / COM-in-hull check.
+        This is what closes the sim-to-real gap identified 2026-04-22 —
+        the prior policy trained with no stability signal and learned
+        to pick marginal placements that cascade under real physics.
+        """
         k = self.config.k_placement
         mask = np.zeros((k, self.n_ori), dtype=np.int8)
         # Each candidate already commits to one orientation; expose it in
@@ -287,6 +316,22 @@ class DexterityPackingEnv(gym.Env):
         for i, c in enumerate(candidates[:k]):
             if mask[i].sum() == 0:
                 mask[i, 0] = 1
+
+        if not self.config.mask_enforces_stability:
+            return mask
+
+        hm = self.state.heightmap if self.state is not None else None
+        if hm is None:
+            return mask
+        for i, c in enumerate(candidates[:k]):
+            x0, y0, z0, x1, y1, z1 = c.aabb
+            ok, _ = is_stable_strict(
+                hm, x0, y0, x1, y1, z0,
+                support_min=self.config.mask_support_min,
+                overhang_max=self.config.mask_overhang_max,
+            )
+            if not ok:
+                mask[i, :] = 0
         return mask
 
     def action_masks(self) -> np.ndarray:

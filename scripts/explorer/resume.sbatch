@@ -25,9 +25,13 @@ module load cuda/12.1.1
 export PATH="$HOME/.local/bin:$PATH"
 source .venv/bin/activate
 
+# Compute nodes on Explorer (e.g. d1026) have no outbound internet, so
+# wandb.init() hangs on the auth ping even with mode=offline — the writer
+# never flushes a .wandb file, and sync has nothing to ship. Tensorboard
+# events under checkpoints/ppo/<job>/tb/ are a complete local record;
+# replay them to wandb.ai from the login node after the run with
+# `wandb sync --sync-tensorboard checkpoints/ppo/<job>/tb/MaskablePPO_1/`.
 if [[ -f .env ]]; then set -a; source .env; set +a; fi
-export WANDB_PROJECT="${WANDB_PROJECT:-dexterity-gopt}"
-export WANDB_MODE="${WANDB_MODE:-offline}"
 
 # Find the latest checkpoint anywhere under checkpoints/ppo/
 LATEST=$(ls -t checkpoints/ppo/*/ppo_ckpt_*_steps.zip 2>/dev/null | head -1)
@@ -50,6 +54,7 @@ python -m src.rl.gopt_adapter.train \
     --seq-len 300 \
     --checkpoint-dir "checkpoints/ppo/${SLURM_JOB_ID:-local}" \
     --checkpoint-every 2000000 \
+    --no-wandb \
     --run-name "cluster-resume-${SLURM_JOB_ID:-local}"
 
 echo "[resume] done"

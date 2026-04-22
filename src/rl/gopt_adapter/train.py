@@ -55,11 +55,19 @@ def make_env(
     use_6_ori: bool,
     reward_cfg: RewardConfig,
     seed: int,
+    mask_enforces_stability: bool = False,
+    mask_support_min: float = 0.85,
+    mask_overhang_max: float = 0.15,
 ) -> Any:
     def _thunk() -> Any:
         env = DexterityPackingEnv(
             sampler=sampler,
-            config=EnvConfig(sequence_length=seq_len),
+            config=EnvConfig(
+                sequence_length=seq_len,
+                mask_enforces_stability=mask_enforces_stability,
+                mask_support_min=mask_support_min,
+                mask_overhang_max=mask_overhang_max,
+            ),
             reward_config=reward_cfg,
             use_6_orientations=use_6_ori,
         )
@@ -191,8 +199,21 @@ def main() -> None:
     sampler = _load_sampler()
     print(f"[train] sampler = {sampler.name}")
 
+    mask_enforces = bool(cfg.get("mask_enforces_stability", False))
+    mask_support_min = float(cfg.get("mask_support_min", 0.85))
+    mask_overhang_max = float(cfg.get("mask_overhang_max", 0.15))
+    if mask_enforces:
+        print(
+            f"[train] stability-aware mask ON (support_min={mask_support_min}, "
+            f"overhang_max={mask_overhang_max})"
+        )
     env_fns = [
-        make_env(sampler, args.seq_len, use_6_ori, reward_cfg, args.seed + i)
+        make_env(
+            sampler, args.seq_len, use_6_ori, reward_cfg, args.seed + i,
+            mask_enforces_stability=mask_enforces,
+            mask_support_min=mask_support_min,
+            mask_overhang_max=mask_overhang_max,
+        )
         for i in range(num_envs)
     ]
     vec_env = DummyVecEnv(env_fns) if num_envs <= 2 else SubprocVecEnv(env_fns)
