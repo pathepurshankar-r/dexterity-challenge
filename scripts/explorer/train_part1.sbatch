@@ -1,53 +1,47 @@
 #!/bin/bash
-#SBATCH --job-name=dexterity-ppo
+#SBATCH --job-name=dexterity-ppo-fresh
 #SBATCH --partition=gpu
 #SBATCH --account=bruce.maxwell
-#SBATCH --gres=gpu:a100:1                 # try H200 first; see fallback instructions below
+#SBATCH --gres=gpu:h200:1
 #SBATCH --cpus-per-task=16
 #SBATCH --mem=32G
-#SBATCH --time=08:00:00                   # gpu partition max
-#SBATCH --output=logs/explorer/ppo_%j.out
-#SBATCH --error=logs/explorer/ppo_%j.err
+#SBATCH --time=08:00:00
+#SBATCH --output=logs/explorer/ppo_fresh_%j.out
+#SBATCH --error=logs/explorer/ppo_fresh_%j.err
 
-# If H200 unavailable/queued too long, resubmit with one of:
-#     sed -i 's/gpu:a100:1/gpu:a100:1/' scripts/explorer/train_part1.sbatch
-#     sed -i 's/gpu:a100:1/gpu:v100-sxm2:1/' scripts/explorer/train_part1.sbatch
+# Fresh-from-scratch training with the stability-aware action mask
+# (rl_cluster.yaml has mask_enforces_stability: true). Not resuming from
+# the 4M ckpt because that policy trained WITHOUT the stability signal
+# and its "optimal" actions are now mask-rejected — resuming would make
+# PPO climb out of a bad basin rather than starting in a clean one.
+#
+# Target: 15M steps in 8h on H200 (3x A100 throughput observed at
+# fps=223; H200 typically hits 500-700). If H200 queue is long, override
+# with `sbatch --gres=gpu:a100:1`.
 
 set -euo pipefail
 cd "$HOME/dexterity-challenge"
 
 module purge
 module load cuda/12.1.1
-
-# uv venv created on Explorer (login node's conda solver OOMs on heavy
-# torch/cuda deps — uv+pip is lighter and gives the same result).
 export PATH="$HOME/.local/bin:$PATH"
 source .venv/bin/activate
 
-# W&B credentials — .env is sourced if present (gitignored). Default to
-# offline mode so the job never blocks on network; run `wandb sync` from
-# a login node after the job finishes to push metrics to wandb.ai.
-if [[ -f .env ]]; then
-    set -a; source .env; set +a
-fi
-export WANDB_PROJECT="${WANDB_PROJECT:-dexterity-gopt}"
-export WANDB_MODE="${WANDB_MODE:-online}"
+if [[ -f .env ]]; then set -a; source .env; set +a; fi
+# Compute nodes can't reach api.wandb.ai (wandb.init hangs even with
+# mode=offline). Keep W&B fully off inline; tb events get replayed to
+# wandb.ai by scripts/explorer/wandb_bridge.sbatch running on `short`.
 
-mkdir -p logs/explorer checkpoints/ppo
+mkdir -p logs/explorer "checkpoints/ppo/${SLURM_JOB_ID:-local}"
 
-# Single-shot 40M run — fits well inside the 8h partition wall on A100 or H200
-# (expected 2-4h of actual compute; budget 6h worst case, leaves 2h safety).
 python -m src.rl.gopt_adapter.train \
     --config configs/rl_cluster.yaml \
-    --total-steps 40000000 \
+    --total-steps 15000000 \
     --num-envs 16 \
     --seq-len 300 \
     --checkpoint-dir "checkpoints/ppo/${SLURM_JOB_ID:-local}" \
     --checkpoint-every 2000000 \
-    --run-name "cluster-${SLURM_JOB_ID:-local}"
-# BC warmstart skipped — sb3 MultiInputPolicy feature extractor has a
-# different layout than our BCPolicy; training from scratch is fine at
-# 40M steps (adds ~5M compared to warmstarted but well inside the
-# compute budget).
+    --no-wandb \
+    --run-name "cluster-fresh-${SLURM_JOB_ID:-local}"
 
-echo "[train] done — final checkpoint at checkpoints/ppo/ppo_final_40000000.zip"
+echo "[train] done — final checkpoint at checkpoints/ppo/${SLURM_JOB_ID:-local}/ppo_final_*.zip"
