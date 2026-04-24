@@ -1,0 +1,455 @@
+"""Pure-PyTorch PPO trainer with Policy Drifting (O4M-SP paper, Sec. 4.2).
+
+Policy Drifting modifies the standard PPO gradient update to prevent entropy
+collapse in the early stages of training, where high-variance gradient
+estimates would otherwise push the policy into a degenerate deterministic
+solution before the value function stabilises.
+
+Two modifications (paper Eq. 5-7):
+  1. High-covariance node filtering: at each update, compute Cov(log π, A)
+     per state in the batch. States where this exceeds ``drift_threshold``
+     are "high-cov nodes". Only a random fraction ``phi`` of high-cov nodes
+     contribute their PPO gradient; the rest receive zero gradient.
+  2. First-step penalty: states where the box index ≤ 10 (early placement)
+     get an additional KL-divergence penalty ``beta * KL(π, π_old)`` to
+     prevent the policy from committing to a suboptimal packing order before
+     the value function has warmed up.
+
+Everything else is standard PPO:
+    - GAE (γ=0.99, λ=0.95)
+    - Clipped ratio objective (clip_eps=0.2)
+    - Value function coefficient 0.5
+    - Entropy coefficient (annealed 0.01 → 0.001)
+    - AdamW + cosine LR schedule
+
+Checkpoints saved every ``checkpoint_every`` environment steps.
+TensorBoard events logged under ``log_dir/tb/``.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import random
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+from torch import Tensor
+from torch.optim import AdamW
+from torch.optim.lr_scheduler import CosineAnnealingLR
+from torch.utils.tensorboard import SummaryWriter
+
+from src.model.stable_packer import StablePacker
+from src.rl.environment import DexterityPackingEnv, EnvConfig
+
+log = logging.getLogger(__name__)
+
+
+@dataclass
+class TrainerConfig:
+    # Environment
+    env: EnvConfig = field(default_factory=EnvConfig)
+    n_envs: int = 16              # parallel env copies (via Python threads/vectorised)
+
+    # PPO core
+    total_steps: int = 15_000_000
+    rollout_steps: int = 2048     # steps per env per rollout
+    n_epochs: int = 4             # PPO update epochs per rollout
+    batch_size: int = 256
+    clip_eps: float = 0.2
+    gamma: float = 0.99
+    gae_lambda: float = 0.95
+    vf_coeff: float = 0.5
+    ent_coeff_start: float = 0.01
+    ent_coeff_end: float = 0.001
+    max_grad_norm: float = 0.5
+
+    # Policy Drifting
+    drift_threshold: float = 0.1  # Cov(log π, A) threshold
+    phi: float = 0.2              # fraction of high-cov nodes that keep gradient
+    beta: float = 0.05            # first-step KL penalty weight
+    first_step_horizon: int = 10  # box_idx ≤ this is "first-step"
+
+    # Model
+    d_model: int = 256
+    n_heads: int = 8
+    n_blocks: int = 8
+    ffn_dim: int = 512
+    dropout: float = 0.1
+
+    # Optimiser
+    lr: float = 1e-4
+    lr_min: float = 1e-6
+    weight_decay: float = 1e-4
+
+    # Checkpointing / logging
+    log_dir: str = "checkpoints/o4m"
+    checkpoint_every: int = 2_000_000
+    seed: int = 42
+
+    # Hardware
+    device: str = "auto"
+
+
+@dataclass
+class Rollout:
+    obs: list[dict[str, Tensor]]      # T × env obs
+    actions: Tensor                   # (T * n_envs,)
+    log_probs_old: Tensor             # (T * n_envs,)
+    rewards: Tensor                   # (T * n_envs,)
+    values: Tensor                    # (T * n_envs,)
+    dones: Tensor                     # (T * n_envs,) bool
+    advantages: Tensor                # (T * n_envs,) — GAE
+    returns: Tensor                   # (T * n_envs,) — GAE + values
+    step_indices: Tensor              # (T * n_envs,) — box_idx in episode (for first-step)
+
+
+class VecEnv:
+    """Minimal synchronous vectorised env (no subprocess — avoids pickle issues)."""
+
+    def __init__(self, cfg: EnvConfig, n_envs: int, seed: int = 0) -> None:
+        self.envs = [
+            DexterityPackingEnv(EnvConfig(**{**cfg.__dict__, "seed": seed + i}))
+            for i in range(n_envs)
+        ]
+        self.n_envs = n_envs
+        self._obs: list[dict] = [{}] * n_envs
+        self._step_counts = [0] * n_envs
+
+    def reset(self) -> list[dict]:
+        self._obs = []
+        self._step_counts = [0] * self.n_envs
+        for env in self.envs:
+            obs, _ = env.reset()
+            self._obs.append(obs)
+        return self._obs
+
+    def step(self, actions: list[int]) -> tuple[list[dict], list[float], list[bool]]:
+        obs_list, rew_list, done_list = [], [], []
+        for i, (env, a) in enumerate(zip(self.envs, actions)):
+            obs, r, done, trunc, info = env.step(a)
+            self._step_counts[i] += 1
+            if done or trunc:
+                obs, _ = env.reset()
+                self._step_counts[i] = 0
+            obs_list.append(obs)
+            rew_list.append(r)
+            done_list.append(done or trunc)
+        self._obs = obs_list
+        return obs_list, rew_list, done_list
+
+    @property
+    def current_obs(self) -> list[dict]:
+        return self._obs
+
+    @property
+    def step_counts(self) -> list[int]:
+        return self._step_counts
+
+
+def _stack_obs(obs_list: list[dict], device: torch.device) -> dict[str, Tensor]:
+    """Stack a list of obs dicts into batched tensors."""
+    keys = obs_list[0].keys()
+    out = {}
+    for k in keys:
+        arr = np.stack([o[k] for o in obs_list], axis=0)
+        t = torch.from_numpy(arr).to(device)
+        if k == "action_mask":
+            t = t.bool()
+        out[k] = t
+    return out
+
+
+def _sample_action(log_probs: Tensor) -> tuple[Tensor, Tensor]:
+    """Sample an action from the log-probability distribution."""
+    dist = torch.distributions.Categorical(logits=log_probs)
+    action = dist.sample()
+    return action, log_probs.gather(1, action.unsqueeze(1)).squeeze(1)
+
+
+@torch.no_grad()
+def _collect_rollout(
+    model: StablePacker,
+    vec_env: VecEnv,
+    cfg: TrainerConfig,
+    device: torch.device,
+) -> Rollout:
+    T = cfg.rollout_steps
+    n = cfg.n_envs
+
+    all_obs: list[dict[str, Tensor]] = []
+    all_actions: list[Tensor] = []
+    all_log_probs: list[Tensor] = []
+    all_rewards: list[Tensor] = []
+    all_values: list[Tensor] = []
+    all_dones: list[Tensor] = []
+    all_step_idx: list[Tensor] = []
+
+    obs_list = vec_env.current_obs
+
+    for _ in range(T):
+        obs_t = _stack_obs(obs_list, device)
+        log_probs_all, values = model(obs_t)
+
+        actions, log_probs_taken = _sample_action(log_probs_all)
+
+        all_obs.append(obs_t)
+        all_actions.append(actions)
+        all_log_probs.append(log_probs_taken)
+        all_values.append(values)
+        all_step_idx.append(torch.tensor(vec_env.step_counts, device=device))
+
+        action_list = actions.cpu().tolist()
+        obs_list, rewards, dones = vec_env.step(action_list)
+
+        all_rewards.append(torch.tensor(rewards, device=device, dtype=torch.float32))
+        all_dones.append(torch.tensor(dones, device=device, dtype=torch.float32))
+
+    # Bootstrap value for last state
+    obs_last = _stack_obs(obs_list, device)
+    _, last_values = model(obs_last)
+
+    # GAE
+    rewards_t = torch.stack(all_rewards)  # (T, n)
+    values_t = torch.stack(all_values)    # (T, n)
+    dones_t = torch.stack(all_dones)      # (T, n)
+
+    advantages = torch.zeros_like(rewards_t)
+    gae = torch.zeros(n, device=device)
+    for t in reversed(range(T)):
+        next_val = last_values if t == T - 1 else values_t[t + 1]
+        delta = rewards_t[t] + cfg.gamma * next_val * (1 - dones_t[t]) - values_t[t]
+        gae = delta + cfg.gamma * cfg.gae_lambda * (1 - dones_t[t]) * gae
+        advantages[t] = gae
+
+    returns = advantages + values_t
+
+    # Flatten (T*n,)
+    flat = lambda x: x.reshape(-1)
+    # Flatten obs list into single batched dict — store as list for memory efficiency
+    flat_obs: list[dict[str, Tensor]] = []
+    for step_obs in all_obs:
+        for i in range(n):
+            flat_obs.append({k: v[i] for k, v in step_obs.items()})
+
+    return Rollout(
+        obs=flat_obs,
+        actions=torch.stack(all_actions).reshape(-1),
+        log_probs_old=torch.stack(all_log_probs).reshape(-1),
+        rewards=flat(rewards_t),
+        values=flat(values_t),
+        dones=flat(dones_t).bool(),
+        advantages=flat(advantages),
+        returns=flat(returns),
+        step_indices=torch.stack(all_step_idx).reshape(-1),
+    )
+
+
+def _policy_drifting_mask(
+    log_probs_all: Tensor,    # (B, N_cand)
+    advantages: Tensor,        # (B,)
+    cfg: TrainerConfig,
+    device: torch.device,
+) -> Tensor:
+    """Returns a (B,) boolean mask: True where the PPO gradient should flow.
+
+    High-cov nodes (Cov(log π, A) > threshold) are subsampled to fraction φ.
+    """
+    # Per-sample covariance proxy: log_π_a * A (centred)
+    with torch.no_grad():
+        mean_lp = log_probs_all.mean(dim=1, keepdim=True)
+        mean_a = advantages.mean()
+        cov = ((log_probs_all - mean_lp) * (advantages.unsqueeze(1) - mean_a)).mean(dim=1)
+
+    high_cov = cov.abs() > cfg.drift_threshold
+    keep = torch.ones(log_probs_all.size(0), dtype=torch.bool, device=device)
+
+    if high_cov.any():
+        n_high = high_cov.sum().item()
+        n_keep = max(1, int(n_high * cfg.phi))
+        idx = high_cov.nonzero(as_tuple=False).squeeze(1)
+        perm = torch.randperm(len(idx), device=device)[:n_keep]
+        keep[idx] = False
+        keep[idx[perm]] = True
+
+    return keep
+
+
+def _ppo_update(
+    model: StablePacker,
+    optimizer: AdamW,
+    rollout: Rollout,
+    cfg: TrainerConfig,
+    ent_coeff: float,
+    device: torch.device,
+) -> dict[str, float]:
+    N = len(rollout.actions)
+    indices = list(range(N))
+    metrics: dict[str, list] = {
+        "policy_loss": [], "value_loss": [], "entropy": [], "kl": [], "clip_frac": []
+    }
+
+    # Normalise advantages
+    adv = rollout.advantages.to(device)
+    adv = (adv - adv.mean()) / (adv.std() + 1e-8)
+
+    for _ in range(cfg.n_epochs):
+        random.shuffle(indices)
+        for start in range(0, N, cfg.batch_size):
+            batch_idx = indices[start : start + cfg.batch_size]
+            if len(batch_idx) < 2:
+                continue
+
+            obs_batch = _stack_obs([rollout.obs[i] for i in batch_idx], device)
+            actions_b = rollout.actions[batch_idx].to(device)
+            log_probs_old_b = rollout.log_probs_old[batch_idx].to(device)
+            returns_b = rollout.returns[batch_idx].to(device)
+            adv_b = adv[batch_idx]
+            step_idx_b = rollout.step_indices[batch_idx].to(device)
+
+            log_probs_all, values = model(obs_batch)
+            log_probs_b, entropy_b, _ = model.get_log_prob_and_value(obs_batch, actions_b)
+
+            # Policy Drifting mask
+            drift_mask = _policy_drifting_mask(log_probs_all, adv_b, cfg, device)
+
+            ratio = (log_probs_b - log_probs_old_b).exp()
+            clip_ratio = ratio.clamp(1 - cfg.clip_eps, 1 + cfg.clip_eps)
+            raw_pg = torch.min(ratio * adv_b, clip_ratio * adv_b)
+
+            # Zero gradient for masked-out (high-cov, non-selected) samples
+            pg_loss = -(raw_pg * drift_mask.float()).mean()
+
+            # First-step KL penalty
+            is_first = step_idx_b <= cfg.first_step_horizon
+            if is_first.any():
+                kl = (log_probs_old_b - log_probs_b).mean()
+                kl_penalty = cfg.beta * kl * is_first.float().mean()
+                pg_loss = pg_loss + kl_penalty
+
+            vf_loss = F.mse_loss(values, returns_b)
+            loss = pg_loss + cfg.vf_coeff * vf_loss - ent_coeff * entropy_b.mean()
+
+            optimizer.zero_grad()
+            loss.backward()
+            nn.utils.clip_grad_norm_(model.parameters(), cfg.max_grad_norm)
+            optimizer.step()
+
+            clip_frac = ((ratio - 1.0).abs() > cfg.clip_eps).float().mean().item()
+            metrics["policy_loss"].append(pg_loss.item())
+            metrics["value_loss"].append(vf_loss.item())
+            metrics["entropy"].append(entropy_b.mean().item())
+            metrics["kl"].append((log_probs_old_b - log_probs_b).mean().item())
+            metrics["clip_frac"].append(clip_frac)
+
+    return {k: float(np.mean(v)) for k, v in metrics.items()}
+
+
+def train(cfg: TrainerConfig) -> None:
+    torch.manual_seed(cfg.seed)
+    np.random.seed(cfg.seed)
+    random.seed(cfg.seed)
+
+    if cfg.device == "auto":
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    else:
+        device = torch.device(cfg.device)
+
+    log_dir = Path(cfg.log_dir)
+    log_dir.mkdir(parents=True, exist_ok=True)
+    tb_dir = log_dir / "tb"
+    writer = SummaryWriter(str(tb_dir))
+    log.info("Logging to %s | device=%s", log_dir, device)
+
+    model = StablePacker(
+        d_model=cfg.d_model,
+        n_heads=cfg.n_heads,
+        n_blocks=cfg.n_blocks,
+        ffn_dim=cfg.ffn_dim,
+        dropout=cfg.dropout,
+    ).to(device)
+    log.info("Model params: %s", f"{model.param_count():,}")
+
+    optimizer = AdamW(model.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay)
+    total_updates = (cfg.total_steps // (cfg.rollout_steps * cfg.n_envs)) * cfg.n_epochs
+    scheduler = CosineAnnealingLR(optimizer, T_max=total_updates, eta_min=cfg.lr_min)
+
+    vec_env = VecEnv(cfg.env, cfg.n_envs, seed=cfg.seed)
+    vec_env.reset()
+
+    global_steps = 0
+    update_count = 0
+    next_ckpt = cfg.checkpoint_every
+    ep_returns: list[float] = []
+    ep_densities: list[float] = []
+    t0 = time.time()
+
+    while global_steps < cfg.total_steps:
+        rollout = _collect_rollout(model, vec_env, cfg, device)
+        global_steps += cfg.rollout_steps * cfg.n_envs
+
+        ent_coeff = cfg.ent_coeff_start + (cfg.ent_coeff_end - cfg.ent_coeff_start) * (
+            global_steps / cfg.total_steps
+        )
+
+        metrics = _ppo_update(model, optimizer, rollout, cfg, ent_coeff, device)
+        scheduler.step()
+        update_count += 1
+
+        # Episode statistics from done transitions
+        done_mask = rollout.dones
+        if done_mask.any():
+            ep_returns.extend(rollout.rewards[done_mask].tolist())
+
+        # Logging
+        if update_count % 10 == 0:
+            elapsed = time.time() - t0
+            fps = global_steps / elapsed
+            writer.add_scalar("train/policy_loss", metrics["policy_loss"], global_steps)
+            writer.add_scalar("train/value_loss", metrics["value_loss"], global_steps)
+            writer.add_scalar("train/entropy", metrics["entropy"], global_steps)
+            writer.add_scalar("train/kl", metrics["kl"], global_steps)
+            writer.add_scalar("train/clip_frac", metrics["clip_frac"], global_steps)
+            writer.add_scalar("train/ent_coeff", ent_coeff, global_steps)
+            writer.add_scalar("time/fps", fps, global_steps)
+            writer.add_scalar("time/updates", update_count, global_steps)
+            if ep_returns:
+                writer.add_scalar("rollout/ep_rew_mean", np.mean(ep_returns[-100:]), global_steps)
+                ep_returns = ep_returns[-200:]
+            log.info(
+                "step=%d fps=%.0f policy_loss=%.4f val_loss=%.4f entropy=%.4f",
+                global_steps,
+                fps,
+                metrics["policy_loss"],
+                metrics["value_loss"],
+                metrics["entropy"],
+            )
+
+        # Checkpointing
+        if global_steps >= next_ckpt:
+            ckpt_path = log_dir / f"ppo_ckpt_{global_steps}_steps.pt"
+            torch.save({
+                "model_state": model.state_dict(),
+                "optimizer_state": optimizer.state_dict(),
+                "scheduler_state": scheduler.state_dict(),
+                "global_steps": global_steps,
+                "cfg": cfg,
+            }, ckpt_path)
+            log.info("Checkpoint saved: %s", ckpt_path)
+            next_ckpt += cfg.checkpoint_every
+
+    # Final checkpoint
+    final_path = log_dir / "ppo_final.pt"
+    torch.save({
+        "model_state": model.state_dict(),
+        "optimizer_state": optimizer.state_dict(),
+        "global_steps": global_steps,
+        "cfg": cfg,
+    }, final_path)
+    log.info("Training complete. Final checkpoint: %s", final_path)
+    writer.close()

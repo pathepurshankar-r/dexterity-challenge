@@ -133,6 +133,59 @@ layered over the vendored version (import resolves to
 
 ---
 
+## O4M-SP Branch (feature/o4m-sp) — 2026-04-24
+
+Fresh approach: One4Many-StablePacker paper (attention encoder + Policy Drifting PPO).
+Branch created from `feature/GOPT`, GOPT stack pruned, new architecture built from scratch.
+
+### Phase 0 — Branch setup ✅ (2026-04-24)
+| Field | Value |
+|---|---|
+| Status | ✅ done |
+| Action | Created `feature/o4m-sp` from `feature/GOPT`; deleted `vendor/GOPT`, `src/rl/gopt_adapter/*`, 6 GOPT-tied test files |
+| Tests passing | 117 / 117 (non-parity) |
+
+### Phase 1 — Sim extension + rewards + environment ✅ (2026-04-24)
+| Field | Value |
+|---|---|
+| Status | ✅ done |
+| `src/sim/stability.py` | Added `is_stable_o4m()` — support_fraction ≥ support_min + weight_ratio ≤ 3.0 |
+| `src/rl/rewards.py` | Arms A (paper-pure), B (A + max_x penalty λ=20), C (density-direct) |
+| `src/rl/environment.py` | New Gymnasium env: bin_matrix obs, 480-action EP-candidate space, settle-noise domain randomisation, O4M stability mask |
+
+### Phase 2 — Model ✅ (2026-04-24)
+| Field | Value |
+|---|---|
+| Status | ✅ done |
+| `src/model/encoder.py` | PackingEncoder: 8 EncoderBlocks × [self-attn + cross-attn + FFN + LN + residual], d_model=256 |
+| `src/model/actor_critic.py` | ActorHead: candidate cross-attn → GELU MLP → masked log-softmax; CriticHead: GELU MLP → scalar |
+| `src/model/stable_packer.py` | StablePacker: encoder + actor + critic, scalar fusion; 6.7M parameters |
+| Smoke | Forward pass OK, entropy finite, grad flows clean |
+
+### Phase 3 — PPO trainer with Policy Drifting ✅ (2026-04-24)
+| Field | Value |
+|---|---|
+| Status | ✅ done |
+| `src/rl/trainer.py` | 400-line pure-PyTorch PPO; GAE (γ=0.99, λ=0.95); Policy Drifting (high-cov subsampling φ=0.2, first-step KL penalty β=0.05); AdamW + cosine LR; TB logging; checkpoint every 2M steps |
+| Smoke | CPU smoke test (tiny model) passes without NaN |
+
+### Phase 4 — Entry points + cluster jobs ✅ (2026-04-24)
+| Field | Value |
+|---|---|
+| Status | ✅ done |
+| `src/run/train_o4m.py` | argparse entry, YAML config loader |
+| Configs | `configs/o4m_A.yaml` (paper-pure), `configs/o4m_B.yaml` (dexterity-adapted), `configs/o4m_C.yaml` (density-direct) |
+| Sbatch | `scripts/explorer/train_o4m_{A,B,C}.sbatch` — A=H200, B=A100, C=A100 for parallel runs |
+
+### Phase 5 — Compete evaluation bridge ✅ (2026-04-24)
+| Field | Value |
+|---|---|
+| Status | ✅ done |
+| `src/run/eval_compete.py` | API bridge: state reconstruction → obs build → model inference (greedy) → /place; budget guard; strict runtime filter (support_min=0.95) |
+| Next step | Push branch to cluster, `git pull`, submit 3 sbatch jobs in parallel |
+
+---
+
 ## Changelog
 
 - 2026-04-22: Phase 7+8 cluster job 6268123 TIMEOUT at 8h wall (expected) with 5.4M of 40M steps; 4M checkpoint saved and pulled local. Sim density 0.556 — crossed 0.55 gate. W&B bridge running as SLURM job 6268499 on short partition (compute nodes lack internet, login-node kills user processes). Phase 9a repurposed: dev eval via `api_bridge.py` + `notebooks/rl_api_eval.ipynb` since compete budget (3 games left) can't cover 25-game eval.

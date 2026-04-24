@@ -80,6 +80,42 @@ def is_stable_strict(
     return True, "ok"
 
 
+def is_stable_o4m(
+    heightmap: Heightmap,
+    x0: float,
+    y0: float,
+    x1: float,
+    y1: float,
+    z_base: float,
+    box_weight: float = 0.0,
+    min_weight_below: float | None = None,
+    tol_m: float = DEFAULT_SUPPORT_TOL_M,
+    support_min: float = 0.66,
+    weight_ratio_max: float = 3.0,
+) -> tuple[bool, str]:
+    """O4M-SP paper stability filter.
+
+    Two conditions (both must pass):
+    1. support_fraction >= support_min (default 0.66)
+    2. box_weight <= weight_ratio_max * min_weight_below when weight info provided
+
+    Returns ``(is_stable, reason)`` where reason ∈ ``{ok, floor,
+    insufficient_support, weight_ratio_exceeded}``.
+    """
+    if z_base <= tol_m:
+        return True, "floor"
+
+    support_frac = heightmap.support_fraction(x0, y0, x1, y1, z_base, tol_m)
+    if support_frac < support_min:
+        return False, "insufficient_support"
+
+    if min_weight_below is not None and min_weight_below > 0.0:
+        if box_weight > weight_ratio_max * min_weight_below:
+            return False, "weight_ratio_exceeded"
+
+    return True, "ok"
+
+
 def is_stable(
     heightmap: Heightmap,
     x0: float,
