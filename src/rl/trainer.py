@@ -30,6 +30,7 @@ from __future__ import annotations
 import logging
 import os
 import random
+import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -48,6 +49,11 @@ from src.model.stable_packer import StablePacker
 from src.rl.environment import DexterityPackingEnv, EnvConfig
 
 log = logging.getLogger(__name__)
+
+
+def _diag(msg: str) -> None:
+    """Diagnostic print — flushes immediately, goes to stderr, timestamps in seconds."""
+    print(f"[diag {time.strftime('%H:%M:%S')}] {msg}", flush=True, file=sys.stderr)
 
 
 @dataclass
@@ -207,6 +213,8 @@ def _sample_action(log_probs: Tensor) -> tuple[Tensor, Tensor]:
     return action, log_probs.gather(1, action.unsqueeze(1)).squeeze(1)
 
 
+_FIRST_ROLLOUT_LOGGED = False
+
 @torch.no_grad()
 def _collect_rollout(
     model: StablePacker,
@@ -214,6 +222,7 @@ def _collect_rollout(
     cfg: TrainerConfig,
     device: torch.device,
 ) -> Rollout:
+    global _FIRST_ROLLOUT_LOGGED
     T = cfg.rollout_steps
     n = cfg.n_envs
 
@@ -227,9 +236,17 @@ def _collect_rollout(
 
     obs_list = vec_env.current_obs
 
-    for _ in range(T):
+    for t in range(T):
+        if not _FIRST_ROLLOUT_LOGGED and t == 0:
+            _diag(f"_collect_rollout: first step, stacking obs (n_envs={len(obs_list)})...")
         obs_t = _stack_obs(obs_list, device)
+        if not _FIRST_ROLLOUT_LOGGED and t == 0:
+            _diag(f"_collect_rollout: first step, calling model(obs_t)...")
         log_probs_all, values = model(obs_t)
+        if not _FIRST_ROLLOUT_LOGGED and t == 0:
+            if device.type == "cuda":
+                torch.cuda.synchronize()
+            _diag(f"_collect_rollout: first model() done; sampling action")
 
         actions, log_probs_taken = _sample_action(log_probs_all)
 
@@ -244,6 +261,13 @@ def _collect_rollout(
 
         all_rewards.append(torch.tensor(rewards, device=device, dtype=torch.float32))
         all_dones.append(torch.tensor(dones, device=device, dtype=torch.float32))
+
+        if not _FIRST_ROLLOUT_LOGGED and t == 0:
+            _diag(f"_collect_rollout: first env.step() done; T={T} continues...")
+
+    if not _FIRST_ROLLOUT_LOGGED:
+        _diag(f"_collect_rollout: T={T} steps done; computing GAE + flatten...")
+        _FIRST_ROLLOUT_LOGGED = True
 
     # Bootstrap value for last state
     obs_last = _stack_obs(obs_list, device)
@@ -315,6 +339,9 @@ def _policy_drifting_mask(
     return keep
 
 
+_FIRST_PPO_LOGGED = False
+
+
 def _ppo_update(
     model: StablePacker,
     optimizer: AdamW,
@@ -323,6 +350,7 @@ def _ppo_update(
     ent_coeff: float,
     device: torch.device,
 ) -> dict[str, float]:
+    global _FIRST_PPO_LOGGED
     N = len(rollout.actions)
     indices = list(range(N))
     metrics: dict[str, list] = {
@@ -333,6 +361,8 @@ def _ppo_update(
     # Normalise advantages
     adv = rollout.advantages.to(device)
     adv = (adv - adv.mean()) / (adv.std() + 1e-8)
+    if not _FIRST_PPO_LOGGED:
+        _diag(f"_ppo_update: N={N}, batch_size={cfg.batch_size}, n_epochs={cfg.n_epochs}")
 
     for _ in range(cfg.n_epochs):
         random.shuffle(indices)
@@ -348,8 +378,10 @@ def _ppo_update(
             adv_b = adv[batch_idx]
             step_idx_b = rollout.step_indices[batch_idx].to(device)
 
-            log_probs_all, values = model(obs_batch)
-            log_probs_b, entropy_b, _ = model.get_log_prob_and_value(obs_batch, actions_b)
+            # Single forward pass — returns everything PPO + Policy Drifting need
+            log_probs_b, entropy_b, values, log_probs_all = (
+                model.get_log_prob_and_value(obs_batch, actions_b)
+            )
 
             # Policy Drifting mask
             drift_mask = _policy_drifting_mask(log_probs_all, adv_b, cfg, device)
@@ -391,12 +423,17 @@ def _ppo_update(
         var_ret = ret.var()
         ev = (1.0 - (ret - val).var() / (var_ret + 1e-8)).item()
 
+    if not _FIRST_PPO_LOGGED:
+        _diag(f"_ppo_update: first PPO update complete")
+        _FIRST_PPO_LOGGED = True
+
     result = {k: float(np.mean(v)) for k, v in metrics.items()}
     result["explained_variance"] = ev
     return result
 
 
 def train(cfg: TrainerConfig) -> None:
+    _diag("train() entered")
     torch.manual_seed(cfg.seed)
     np.random.seed(cfg.seed)
     random.seed(cfg.seed)
@@ -405,6 +442,9 @@ def train(cfg: TrainerConfig) -> None:
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     else:
         device = torch.device(cfg.device)
+    _diag(f"device selected: {device}")
+    if device.type == "cuda":
+        _diag(f"cuda: {torch.cuda.get_device_name(device)} | torch={torch.__version__} cuda_version={torch.version.cuda}")
 
     log_dir = Path(cfg.log_dir)
     log_dir.mkdir(parents=True, exist_ok=True)
@@ -412,23 +452,32 @@ def train(cfg: TrainerConfig) -> None:
     writer = SummaryWriter(str(tb_dir))
     log.info("Logging to %s | device=%s", log_dir, device)
 
+    _diag("creating StablePacker model...")
     model = StablePacker(
         d_model=cfg.d_model,
         n_heads=cfg.n_heads,
         n_blocks=cfg.n_blocks,
         ffn_dim=cfg.ffn_dim,
         dropout=cfg.dropout,
-    ).to(device)
+    )
+    _diag(f"model created on cpu, params={model.param_count():,}; moving to {device}...")
+    t_to_dev = time.time()
+    model = model.to(device)
+    if device.type == "cuda":
+        torch.cuda.synchronize()
+    _diag(f"model.to({device}) done in {time.time()-t_to_dev:.1f}s")
     log.info("Model params: %s", f"{model.param_count():,}")
 
     optimizer = AdamW(model.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay)
     total_updates = (cfg.total_steps // (cfg.rollout_steps * cfg.n_envs)) * cfg.n_epochs
     scheduler = CosineAnnealingLR(optimizer, T_max=total_updates, eta_min=cfg.lr_min)
+    _diag("optimizer + scheduler ready")
 
     global_steps = 0
     update_count = 0
 
     if cfg.resume:
+        _diag(f"loading resume checkpoint: {cfg.resume}")
         ckpt = torch.load(cfg.resume, map_location=device, weights_only=False)
         model.load_state_dict(ckpt["model_state"])
         optimizer.load_state_dict(ckpt["optimizer_state"])
@@ -438,9 +487,36 @@ def train(cfg: TrainerConfig) -> None:
         steps_per_rollout = cfg.rollout_steps * cfg.n_envs
         update_count = (global_steps // steps_per_rollout) * cfg.n_epochs
         log.info("Resumed from %s at step %d", cfg.resume, global_steps)
+        _diag(f"resumed at step {global_steps}")
 
+    _diag(f"creating VecEnv with {cfg.n_envs} envs...")
+    t_vec = time.time()
     vec_env = VecEnv(cfg.env, cfg.n_envs, seed=cfg.seed)
+    _diag(f"VecEnv created in {time.time()-t_vec:.1f}s; resetting...")
+    t_reset = time.time()
     vec_env.reset()
+    _diag(f"vec_env.reset() done in {time.time()-t_reset:.1f}s")
+
+    # ---- GPU warmup: bounded, visible kernel selection ----
+    _diag("GPU warmup: stacking obs and running 3 dummy forwards...")
+    t_warm = time.time()
+    with torch.no_grad():
+        warmup_obs = _stack_obs(vec_env.current_obs, device)
+        _diag(f"warmup obs stacked at {time.time()-t_warm:.1f}s")
+        for i in range(3):
+            _lp, _v = model(warmup_obs)
+            if device.type == "cuda":
+                torch.cuda.synchronize()
+            _diag(f"warmup forward {i+1}/3 done at {time.time()-t_warm:.1f}s")
+        # Also warm up backward (kernel selection for grads)
+    warmup_obs2 = _stack_obs(vec_env.current_obs, device)
+    _lp, _v = model(warmup_obs2)
+    fake_loss = _lp.sum() + _v.sum()
+    fake_loss.backward()
+    optimizer.zero_grad()
+    if device.type == "cuda":
+        torch.cuda.synchronize()
+    _diag(f"warmup backward done at {time.time()-t_warm:.1f}s; total warmup={time.time()-t_warm:.1f}s")
 
     # next checkpoint boundary after the resume point
     next_ckpt = ((global_steps // cfg.checkpoint_every) + 1) * cfg.checkpoint_every
@@ -450,15 +526,32 @@ def train(cfg: TrainerConfig) -> None:
     ep_densities: list[float] = []
     t0 = time.time()
 
+    _diag(f"entering training loop; total_steps={cfg.total_steps:,} steps_per_rollout={cfg.rollout_steps * cfg.n_envs:,}")
     while global_steps < cfg.total_steps:
+        # Diagnostic prints for the first 3 rollouts only (after that, periodic in log.info)
+        verbose_iter = update_count < 3
+        if verbose_iter:
+            _diag(f"rollout {update_count}: collecting...")
+        t_roll = time.time()
         rollout = _collect_rollout(model, vec_env, cfg, device)
+        if device.type == "cuda":
+            torch.cuda.synchronize()
+        if verbose_iter:
+            _diag(f"rollout {update_count}: collected in {time.time()-t_roll:.1f}s")
         global_steps += cfg.rollout_steps * cfg.n_envs
 
         ent_coeff = cfg.ent_coeff_start + (cfg.ent_coeff_end - cfg.ent_coeff_start) * (
             global_steps / cfg.total_steps
         )
 
+        if verbose_iter:
+            _diag(f"rollout {update_count}: starting PPO update...")
+        t_upd = time.time()
         metrics = _ppo_update(model, optimizer, rollout, cfg, ent_coeff, device)
+        if device.type == "cuda":
+            torch.cuda.synchronize()
+        if verbose_iter:
+            _diag(f"rollout {update_count}: PPO update done in {time.time()-t_upd:.1f}s")
         scheduler.step()
         update_count += 1
 

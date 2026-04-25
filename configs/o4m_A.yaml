@@ -6,14 +6,14 @@ reward:
   alpha2: 0.5
 
 env:
-  seq_len: 40
+  seq_len: 300
   support_min: 0.66
   weight_ratio_max: 3.0
   use_weight_constraint: true
   use_settle_noise: true
 
 ppo:
-  total_steps: 15000000
+  total_steps: 5000000   # realistic for 8h wall + seq_len=300 (~2.8M/job, plan for 1 resume)
   rollout_steps: 2048
   n_envs: 16
   n_epochs: 4
@@ -45,5 +45,5 @@ optimizer:
   weight_decay: 1.0e-4
 
 log_dir: "checkpoints/o4m/exp_A"
-checkpoint_every: 2000000
+checkpoint_every: 1000000   # resume safety: 1M-step boundaries
 seed: 42

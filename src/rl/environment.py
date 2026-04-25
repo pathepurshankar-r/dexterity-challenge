@@ -33,7 +33,13 @@ import numpy as np
 import gymnasium as gym
 from gymnasium import spaces
 
-from src.geometry.extreme_points import Candidate, generate_candidates
+from src.geometry.extreme_points import (
+    Candidate,
+    ExtremePoint,
+    generate_candidates,
+    initial_eps,
+    update_eps_for_new_box,
+)
 from src.geometry.orientations import ORIENTATIONS
 from src.rl.rewards import RewardConfig, compute_reward
 from src.sim.simulator import SimState, apply_placement
@@ -80,7 +86,7 @@ def _load_box_pool(path: Path = BOX_POOL_PATH) -> list[BoxSpec]:
 @dataclass
 class EnvConfig:
     reward: RewardConfig = field(default_factory=RewardConfig)
-    seq_len: int = 40
+    seq_len: int = 300
     support_min: float = 0.85
     weight_ratio_max: float = 3.0
     use_weight_constraint: bool = True
@@ -122,6 +128,7 @@ class DexterityPackingEnv(gym.Env):
         self._queue: list[BoxSpec] = []
         self._candidates: list[_CV] = []
         self._step_count: int = 0
+        self._eps: list[ExtremePoint] = initial_eps()
         self._rng = random.Random(self.cfg.seed)
         self._np_rng = np.random.default_rng(self.cfg.seed)
 
@@ -144,6 +151,7 @@ class DexterityPackingEnv(gym.Env):
         self._rng.shuffle(pool)
         self._queue = pool[: self.cfg.seq_len]
         self._step_count = 0
+        self._eps = initial_eps()
         self._candidates = self._build_candidates()
         return self._build_obs(), {}
 
@@ -177,6 +185,11 @@ class DexterityPackingEnv(gym.Env):
             )
         except Exception:
             return self._build_obs(), -1.0, True, False, {"reason": "placement_error"}
+
+        # Incrementally update EP cache from the box that was just placed
+        if self._state.placed_boxes:
+            placed = self._state.placed_boxes[-1]
+            self._eps = update_eps_for_new_box(self._eps, placed.aabb())
 
         self._queue.pop(0)
         self._step_count += 1
@@ -223,7 +236,8 @@ class DexterityPackingEnv(gym.Env):
             return [_CV(None, False)] * MAX_CANDS
 
         box = self._queue[0]
-        raw = generate_candidates(self._state, box.dims)
+        # Pass cached EPs so we don't replay placement history every step
+        raw = generate_candidates(self._state, box.dims, eps=self._eps)
         raw.sort(key=lambda c: (round(c.aabb[2], 4), round(c.aabb[0], 4), round(c.aabb[1], 4)))
         raw = raw[:MAX_CANDS]
 

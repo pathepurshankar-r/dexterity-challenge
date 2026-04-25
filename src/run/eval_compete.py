@@ -43,7 +43,7 @@ from src.sim.stability import is_stable_o4m
 
 log = logging.getLogger(__name__)
 
-RUNTIME_SUPPORT_MIN = 0.95   # stricter than training to hedge against physics
+DEFAULT_RUNTIME_SUPPORT_MIN = 0.95   # stricter than training to hedge against physics
 COMPETE_SOFT_CAP = 45
 
 
@@ -52,7 +52,8 @@ def _build_obs_from_api(
     current_box: dict,
     boxes_remaining: int,
     weight_map: dict[str, float],
-    seq_len_est: int = 40,
+    seq_len_est: int = 300,
+    runtime_support_min: float = DEFAULT_RUNTIME_SUPPORT_MIN,
 ) -> dict[str, np.ndarray]:
     """Reconstruct the obs dict from API response, matching env._build_obs() layout."""
     state = _state_from_placed_boxes(placed_boxes_api)
@@ -99,7 +100,7 @@ def _build_obs_from_api(
             state.heightmap, x0, y0, x1, y1, z0,
             box_weight=box_weight,
             min_weight_below=min_wt,
-            support_min=RUNTIME_SUPPORT_MIN,
+            support_min=runtime_support_min,
         )
         cand_feats[i] = [
             (x0 + x1) / 2 / TRUCK_X, (y0 + y1) / 2 / TRUCK_Y, (z0 + z1) / 2 / TRUCK_Z,
@@ -157,6 +158,7 @@ def run_games(
     n_games: int,
     mode: str,
     device: torch.device,
+    runtime_support_min: float = DEFAULT_RUNTIME_SUPPORT_MIN,
 ) -> list[float]:
     densities = []
 
@@ -171,7 +173,7 @@ def run_games(
         game_id = resp["game_id"]
         placed_boxes: list[dict] = []
         final_density = 0.0
-        seq_len_est = resp.get("boxes_remaining", 40) + 1
+        seq_len_est = resp.get("boxes_remaining", 300) + 1
 
         while True:
             current_box = resp.get("current_box")
@@ -185,7 +187,8 @@ def run_games(
 
             try:
                 obs, candidates = _build_obs_from_api(
-                    placed_boxes, current_box, boxes_remaining, weight_map, seq_len_est
+                    placed_boxes, current_box, boxes_remaining, weight_map,
+                    seq_len_est, runtime_support_min,
                 )
             except Exception as e:
                 log.warning("Obs build failed: %s — stopping game", e)
@@ -232,8 +235,9 @@ def main() -> None:
     parser.add_argument("--ckpt", required=True, help="Path to .pt checkpoint")
     parser.add_argument("--games", type=int, default=5, help="Number of games to play")
     parser.add_argument("--mode", choices=["dev", "compete"], default="dev")
-    parser.add_argument("--strict-filter", action="store_true",
-                        help="Use runtime support_min=0.95 (always on, flag kept for clarity)")
+    parser.add_argument("--support-min", type=float, default=None,
+                        help="Override runtime support_min. Default: read from training config "
+                             "in checkpoint, fallback 0.95.")
     parser.add_argument("--device", default="auto")
     parser.add_argument("--out", default=None, help="Save results JSON to this path")
     args = parser.parse_args()
@@ -257,6 +261,15 @@ def main() -> None:
     model.eval()
     log.info("Loaded checkpoint from %s (step=%d)", args.ckpt, ckpt.get("global_steps", 0))
 
+    # Pick runtime support_min: CLI override > training-config value > 0.95 default
+    if args.support_min is not None:
+        runtime_support_min = args.support_min
+    else:
+        env_cfg = getattr(saved_cfg, "env", None)
+        train_support_min = getattr(env_cfg, "support_min", None) if env_cfg else None
+        runtime_support_min = train_support_min if train_support_min is not None else DEFAULT_RUNTIME_SUPPORT_MIN
+    log.info("Runtime support_min = %.2f", runtime_support_min)
+
     weight_map = {b.box_id: b.weight for b in _load_box_pool()}
 
     client = DexterityClient()
@@ -275,7 +288,8 @@ def main() -> None:
                         args.games, remaining_budget)
             args.games = remaining_budget
 
-    densities = run_games(model, client, weight_map, args.games, args.mode, device)
+    densities = run_games(model, client, weight_map, args.games, args.mode, device,
+                          runtime_support_min=runtime_support_min)
 
     if densities:
         arr = np.array(densities)

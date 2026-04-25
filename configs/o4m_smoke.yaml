@@ -1,0 +1,51 @@
+# Smoke config — tiny model + short training to validate GPU pipeline end-to-end.
+# Goal: 1-2 rollouts complete in < 10 min on any GPU. Diagnostic prints in
+# trainer.py reveal exactly where (if anywhere) the pipeline hangs.
+reward:
+  arm: "B"
+  alpha1: 1.0
+  alpha2: 0.5
+  lambda_maxx: 20.0
+
+env:
+  seq_len: 100              # smaller than production (300) for faster smoke
+  support_min: 0.85
+  weight_ratio_max: 3.0
+  use_weight_constraint: true
+  use_settle_noise: false   # disable for determinism in smoke
+
+ppo:
+  total_steps: 200000       # ~6 rollouts at 32k steps/rollout
+  rollout_steps: 1024       # half of production for faster first rollout
+  n_envs: 4                 # smaller VecEnv → faster first iteration
+  n_epochs: 2
+  batch_size: 128
+  clip_eps: 0.2
+  gamma: 0.99
+  gae_lambda: 0.95
+  vf_coeff: 0.5
+  ent_coeff_start: 0.01
+  ent_coeff_end: 0.001
+  max_grad_norm: 0.5
+
+policy_drifting:
+  drift_threshold: 0.1
+  phi: 0.2
+  beta: 0.05
+  first_step_horizon: 10
+
+model:
+  d_model: 128              # smaller model — fast first forward pass
+  n_heads: 4
+  n_blocks: 4
+  ffn_dim: 256
+  dropout: 0.1
+
+optimizer:
+  lr: 3.0e-4
+  lr_min: 1.0e-5
+  weight_decay: 1.0e-4
+
+log_dir: "checkpoints/o4m/smoke"
+checkpoint_every: 100000
+seed: 42

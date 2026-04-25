@@ -65,13 +65,14 @@ class StablePacker(nn.Module):
 
     def get_log_prob_and_value(
         self, obs: dict[str, Tensor], actions: Tensor
-    ) -> tuple[Tensor, Tensor, Tensor]:
+    ) -> tuple[Tensor, Tensor, Tensor, Tensor]:
         """Used by the PPO update.
 
         Returns:
             log_probs_taken : (B,) — log π(a|s) for the taken actions
             entropy         : (B,) — policy entropy
             values          : (B,)
+            log_probs_all   : (B, N) — full action log-probabilities (used by Policy Drifting)
         """
         log_probs_all, values = self.forward(obs)                  # (B, N), (B,)
         log_probs_taken = log_probs_all.gather(1, actions.unsqueeze(1)).squeeze(1)
@@ -80,7 +81,7 @@ class StablePacker(nn.Module):
         # Use clamped log to avoid -inf * 0 = NaN in backward pass
         safe_log = probs.clamp(min=1e-8).log()
         entropy = -(probs * safe_log).sum(dim=-1)
-        return log_probs_taken, entropy, values
+        return log_probs_taken, entropy, values, log_probs_all
 
     def param_count(self) -> int:
         return sum(p.numel() for p in self.parameters() if p.requires_grad)
