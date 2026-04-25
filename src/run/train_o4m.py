@@ -74,14 +74,6 @@ def _load_config(path: str) -> TrainerConfig:
     return cfg
 
 
-def _apply_resume(cfg: TrainerConfig, resume_path: str) -> TrainerConfig:
-    ckpt = torch.load(resume_path, map_location="cpu", weights_only=False)
-    log.info("Resuming from %s (step=%d)", resume_path, ckpt.get("global_steps", 0))
-    # Patch total_steps to reflect remaining work, or just return cfg unchanged
-    # and let the trainer handle it (it skips past the checkpoint step).
-    return cfg
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(description="Train O4M-SP packing policy")
     parser.add_argument("--config", required=True, help="Path to o4m_*.yaml config")
@@ -100,6 +92,8 @@ def main() -> None:
         cfg.n_envs = args.n_envs
     if args.total_steps:
         cfg.total_steps = args.total_steps
+    if args.resume:
+        cfg.resume = args.resume
 
     log.info("Config: %s", args.config)
     log.info("log_dir: %s", cfg.log_dir)

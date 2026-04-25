@@ -90,6 +90,7 @@ class TrainerConfig:
     # Checkpointing / logging
     log_dir: str = "checkpoints/o4m"
     checkpoint_every: int = 2_000_000
+    resume: str | None = None   # path to .pt checkpoint to resume from
     seed: int = 42
 
     # Hardware
@@ -153,12 +154,17 @@ class VecEnv:
 
 
 def _stack_obs(obs_list: list[dict], device: torch.device) -> dict[str, Tensor]:
-    """Stack a list of obs dicts into batched tensors."""
+    """Stack a list of obs dicts (numpy arrays or CPU tensors) into batched device tensors."""
     keys = obs_list[0].keys()
     out = {}
     for k in keys:
-        arr = np.stack([o[k] for o in obs_list], axis=0)
-        t = torch.from_numpy(arr).to(device)
+        items = [o[k] for o in obs_list]
+        # Handle both numpy arrays (from env) and tensors (should be CPU by now)
+        if isinstance(items[0], np.ndarray):
+            arr = np.stack(items, axis=0)
+            t = torch.from_numpy(arr).to(device)
+        else:
+            t = torch.stack([x.cpu() if isinstance(x, Tensor) else torch.as_tensor(x) for x in items]).to(device)
         if k == "action_mask":
             t = t.bool()
         out[k] = t
@@ -379,12 +385,25 @@ def train(cfg: TrainerConfig) -> None:
     total_updates = (cfg.total_steps // (cfg.rollout_steps * cfg.n_envs)) * cfg.n_epochs
     scheduler = CosineAnnealingLR(optimizer, T_max=total_updates, eta_min=cfg.lr_min)
 
+    global_steps = 0
+    update_count = 0
+
+    if cfg.resume:
+        ckpt = torch.load(cfg.resume, map_location=device, weights_only=False)
+        model.load_state_dict(ckpt["model_state"])
+        optimizer.load_state_dict(ckpt["optimizer_state"])
+        if "scheduler_state" in ckpt:
+            scheduler.load_state_dict(ckpt["scheduler_state"])
+        global_steps = int(ckpt.get("global_steps", 0))
+        steps_per_rollout = cfg.rollout_steps * cfg.n_envs
+        update_count = (global_steps // steps_per_rollout) * cfg.n_epochs
+        log.info("Resumed from %s at step %d", cfg.resume, global_steps)
+
     vec_env = VecEnv(cfg.env, cfg.n_envs, seed=cfg.seed)
     vec_env.reset()
 
-    global_steps = 0
-    update_count = 0
-    next_ckpt = cfg.checkpoint_every
+    # next checkpoint boundary after the resume point
+    next_ckpt = ((global_steps // cfg.checkpoint_every) + 1) * cfg.checkpoint_every
     ep_returns: list[float] = []
     ep_densities: list[float] = []
     t0 = time.time()
