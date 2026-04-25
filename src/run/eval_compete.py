@@ -174,17 +174,11 @@ def run_games(
         placed_boxes: list[dict] = []
         final_density = 0.0
         seq_len_est = resp.get("boxes_remaining", 300) + 1
+        current_box = resp.get("current_box")
+        boxes_remaining = resp.get("boxes_remaining", 0)
+        placed_count = 0
 
-        while True:
-            current_box = resp.get("current_box")
-            boxes_remaining = resp.get("boxes_remaining", 0)
-
-            if current_box is None or resp.get("game_status") != "in_progress":
-                final_density = resp.get("density", 0.0)
-                log.info("Game %d complete — density=%.4f reason=%s",
-                         game_num, final_density, resp.get("termination_reason", "?"))
-                break
-
+        while current_box is not None:
             try:
                 obs, candidates = _build_obs_from_api(
                     placed_boxes, current_box, boxes_remaining, weight_map,
@@ -192,15 +186,15 @@ def run_games(
                 )
             except Exception as e:
                 log.warning("Obs build failed: %s — stopping game", e)
-                client.stop(game_id)
-                final_density = 0.0
+                stop_resp = client.stop(game_id)
+                final_density = float(stop_resp.get("density", 0.0))
                 break
 
             cand = _pick_action(model, obs, candidates, device)
             if cand is None:
                 log.warning("No valid candidates — stopping game")
-                client.stop(game_id)
-                final_density = resp.get("density", 0.0)
+                stop_resp = client.stop(game_id)
+                final_density = float(stop_resp.get("density", 0.0))
                 break
 
             try:
@@ -212,10 +206,22 @@ def run_games(
                 )
             except Exception as e:
                 log.error("Place failed: %s", e)
-                final_density = 0.0
                 break
 
             placed_boxes = resp.get("placed_boxes", placed_boxes)
+            placed_count += 1
+            final_density = float(resp.get("density", final_density))
+
+            if resp.get("game_status") and resp.get("game_status") != "in_progress":
+                log.info("Game %d ended — status=%s reason=%s density=%.4f boxes_placed=%d",
+                         game_num, resp.get("game_status"),
+                         resp.get("termination_reason", "?"), final_density, placed_count)
+                break
+            current_box = resp.get("current_box")
+            boxes_remaining = resp.get("boxes_remaining", 0)
+        else:
+            log.info("Game %d complete — current_box=None density=%.4f boxes_placed=%d",
+                     game_num, final_density, placed_count)
 
         densities.append(final_density)
         log.info("Game %d density=%.4f  (running mean=%.4f)",
@@ -272,21 +278,30 @@ def main() -> None:
 
     weight_map = {b.box_id: b.weight for b in _load_box_pool()}
 
-    client = DexterityClient()
+    import os
+    from dotenv import load_dotenv
+    load_dotenv()
+    api_key = os.environ.get("DEXTERITY_API_KEY")
+    if not api_key:
+        log.error("DEXTERITY_API_KEY not set in environment or .env")
+        sys.exit(1)
+    client = DexterityClient(api_key=api_key)
     client.stop_all_in_progress()
 
     if args.mode == "compete":
-        # Check daily budget
-        games_today = client.my_games(mode="compete")
-        if len(games_today) >= COMPETE_SOFT_CAP:
+        # Check daily budget — server is authoritative
+        my_games_resp = client.my_games(mode="compete")
+        games_today = my_games_resp.get("summary", {}).get("games_today", 0) if isinstance(my_games_resp, dict) else 0
+        log.info("Compete budget: %d/%d games used today", games_today, COMPETE_SOFT_CAP)
+        if games_today >= COMPETE_SOFT_CAP:
             log.error("Daily compete budget exhausted (%d/%d games today). Aborting.",
-                      len(games_today), COMPETE_SOFT_CAP)
+                      games_today, COMPETE_SOFT_CAP)
             sys.exit(1)
-        remaining_budget = COMPETE_SOFT_CAP - len(games_today)
-        if args.games > remaining_budget:
-            log.warning("Requested %d games but only %d left in budget — capping.",
-                        args.games, remaining_budget)
-            args.games = remaining_budget
+        remaining = COMPETE_SOFT_CAP - games_today
+        if args.games > remaining:
+            log.warning("Requested %d games but only %d remain in budget — capping.",
+                        args.games, remaining)
+            args.games = remaining
 
     densities = run_games(model, client, weight_map, args.games, args.mode, device,
                           runtime_support_min=runtime_support_min)
