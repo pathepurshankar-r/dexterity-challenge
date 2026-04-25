@@ -1,0 +1,50 @@
+# Experiment A-H: Paper-pure O4M-SP reward on H200 (higher steps)
+# r = α₁·r_LR + α₂·r_HD   support_min=0.66 (paper threshold)
+# Same as A but seed 142 + total_steps 10M to exploit H200 throughput.
+reward:
+  arm: "A"
+  alpha1: 1.0
+  alpha2: 0.5
+
+env:
+  seq_len: 300
+  support_min: 0.66
+  weight_ratio_max: 3.0
+  use_weight_constraint: true
+  use_settle_noise: true
+
+ppo:
+  total_steps: 10000000   # H200 hits ~10M in 8h based on observed throughput
+  rollout_steps: 2048
+  n_envs: 16
+  n_epochs: 4
+  batch_size: 256
+  clip_eps: 0.2
+  gamma: 0.99
+  gae_lambda: 0.95
+  vf_coeff: 0.5
+  ent_coeff_start: 0.01
+  ent_coeff_end: 0.001
+  max_grad_norm: 0.5
+
+policy_drifting:
+  drift_threshold: 0.1
+  phi: 0.2
+  beta: 0.05
+  first_step_horizon: 10
+
+model:
+  d_model: 256
+  n_heads: 8
+  n_blocks: 8
+  ffn_dim: 512
+  dropout: 0.1
+
+optimizer:
+  lr: 1.0e-4
+  lr_min: 1.0e-6
+  weight_decay: 1.0e-4
+
+log_dir: "checkpoints/o4m/exp_A_H"
+checkpoint_every: 1000000
+seed: 142
