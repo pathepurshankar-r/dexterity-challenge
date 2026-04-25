@@ -110,6 +110,32 @@ class Rollout:
     step_indices: Tensor              # (T * n_envs,) — box_idx in episode (for first-step)
 
 
+class EpisodeStats:
+    """Accumulates per-episode returns, lengths, and densities across envs."""
+    def __init__(self, n_envs: int) -> None:
+        self._ep_returns = [0.0] * n_envs
+        self._ep_lengths = [0] * n_envs
+        self.completed: list[dict] = []  # list of {return, length, density}
+
+    def step(self, rewards: list[float], dones: list[bool], infos: list[dict]) -> None:
+        for i, (r, done, info) in enumerate(zip(rewards, dones, infos)):
+            self._ep_returns[i] += r
+            self._ep_lengths[i] += 1
+            if done:
+                self.completed.append({
+                    "return": self._ep_returns[i],
+                    "length": self._ep_lengths[i],
+                    "density": info.get("density", float("nan")),
+                })
+                self._ep_returns[i] = 0.0
+                self._ep_lengths[i] = 0
+
+    def drain(self) -> list[dict]:
+        out = self.completed
+        self.completed = []
+        return out
+
+
 class VecEnv:
     """Minimal synchronous vectorised env (no subprocess — avoids pickle issues)."""
 
@@ -121,6 +147,7 @@ class VecEnv:
         self.n_envs = n_envs
         self._obs: list[dict] = [{}] * n_envs
         self._step_counts = [0] * n_envs
+        self.ep_stats = EpisodeStats(n_envs)
 
     def reset(self) -> list[dict]:
         self._obs = []
@@ -131,7 +158,7 @@ class VecEnv:
         return self._obs
 
     def step(self, actions: list[int]) -> tuple[list[dict], list[float], list[bool]]:
-        obs_list, rew_list, done_list = [], [], []
+        obs_list, rew_list, done_list, info_list = [], [], [], []
         for i, (env, a) in enumerate(zip(self.envs, actions)):
             obs, r, done, trunc, info = env.step(a)
             self._step_counts[i] += 1
@@ -141,6 +168,8 @@ class VecEnv:
             obs_list.append(obs)
             rew_list.append(r)
             done_list.append(done or trunc)
+            info_list.append(info)
+        self.ep_stats.step(rew_list, done_list, info_list)
         self._obs = obs_list
         return obs_list, rew_list, done_list
 
@@ -297,7 +326,8 @@ def _ppo_update(
     N = len(rollout.actions)
     indices = list(range(N))
     metrics: dict[str, list] = {
-        "policy_loss": [], "value_loss": [], "entropy": [], "kl": [], "clip_frac": []
+        "policy_loss": [], "value_loss": [], "entropy": [], "kl": [],
+        "clip_frac": [], "drift_mask_frac": [],
     }
 
     # Normalise advantages
@@ -352,8 +382,18 @@ def _ppo_update(
             metrics["entropy"].append(entropy_b.mean().item())
             metrics["kl"].append((log_probs_old_b - log_probs_b).mean().item())
             metrics["clip_frac"].append(clip_frac)
+            metrics["drift_mask_frac"].append(drift_mask.float().mean().item())
 
-    return {k: float(np.mean(v)) for k, v in metrics.items()}
+    # Explained variance over the full rollout (not per-minibatch)
+    with torch.no_grad():
+        ret = rollout.returns.to(device)
+        val = rollout.values.to(device)
+        var_ret = ret.var()
+        ev = (1.0 - (ret - val).var() / (var_ret + 1e-8)).item()
+
+    result = {k: float(np.mean(v)) for k, v in metrics.items()}
+    result["explained_variance"] = ev
+    return result
 
 
 def train(cfg: TrainerConfig) -> None:
@@ -404,7 +444,9 @@ def train(cfg: TrainerConfig) -> None:
 
     # next checkpoint boundary after the resume point
     next_ckpt = ((global_steps // cfg.checkpoint_every) + 1) * cfg.checkpoint_every
+    # Rolling buffers for episode-level stats (last 100 completed episodes)
     ep_returns: list[float] = []
+    ep_lengths: list[float] = []
     ep_densities: list[float] = []
     t0 = time.time()
 
@@ -420,33 +462,52 @@ def train(cfg: TrainerConfig) -> None:
         scheduler.step()
         update_count += 1
 
-        # Episode statistics from done transitions
-        done_mask = rollout.dones
-        if done_mask.any():
-            ep_returns.extend(rollout.rewards[done_mask].tolist())
+        # Collect completed episode stats tracked by VecEnv
+        for ep in vec_env.ep_stats.drain():
+            ep_returns.append(ep["return"])
+            ep_lengths.append(ep["length"])
+            if not np.isnan(ep["density"]):
+                ep_densities.append(ep["density"])
+        # Keep only the last 200 to avoid unbounded growth
+        ep_returns = ep_returns[-200:]
+        ep_lengths = ep_lengths[-200:]
+        ep_densities = ep_densities[-200:]
 
-        # Logging
+        # Logging — every update (all scalars every rollout is fine for TB)
+        elapsed = time.time() - t0
+        fps = global_steps / elapsed
+        lr_now = scheduler.get_last_lr()[0]
+
+        writer.add_scalar("train/policy_loss", metrics["policy_loss"], global_steps)
+        writer.add_scalar("train/value_loss", metrics["value_loss"], global_steps)
+        writer.add_scalar("train/entropy", metrics["entropy"], global_steps)
+        writer.add_scalar("train/kl", metrics["kl"], global_steps)
+        writer.add_scalar("train/clip_frac", metrics["clip_frac"], global_steps)
+        writer.add_scalar("train/explained_variance", metrics["explained_variance"], global_steps)
+        writer.add_scalar("train/drift_mask_frac", metrics["drift_mask_frac"], global_steps)
+        writer.add_scalar("train/ent_coeff", ent_coeff, global_steps)
+        writer.add_scalar("train/lr", lr_now, global_steps)
+        writer.add_scalar("time/fps", fps, global_steps)
+        writer.add_scalar("time/updates", update_count, global_steps)
+
+        if ep_returns:
+            writer.add_scalar("rollout/ep_rew_mean", np.mean(ep_returns[-100:]), global_steps)
+        if ep_lengths:
+            writer.add_scalar("rollout/ep_len_mean", np.mean(ep_lengths[-100:]), global_steps)
+        if ep_densities:
+            writer.add_scalar("rollout/ep_density_mean", np.mean(ep_densities[-100:]), global_steps)
+            writer.add_scalar("rollout/ep_density_max", np.max(ep_densities[-100:]), global_steps)
+
         if update_count % 10 == 0:
-            elapsed = time.time() - t0
-            fps = global_steps / elapsed
-            writer.add_scalar("train/policy_loss", metrics["policy_loss"], global_steps)
-            writer.add_scalar("train/value_loss", metrics["value_loss"], global_steps)
-            writer.add_scalar("train/entropy", metrics["entropy"], global_steps)
-            writer.add_scalar("train/kl", metrics["kl"], global_steps)
-            writer.add_scalar("train/clip_frac", metrics["clip_frac"], global_steps)
-            writer.add_scalar("train/ent_coeff", ent_coeff, global_steps)
-            writer.add_scalar("time/fps", fps, global_steps)
-            writer.add_scalar("time/updates", update_count, global_steps)
-            if ep_returns:
-                writer.add_scalar("rollout/ep_rew_mean", np.mean(ep_returns[-100:]), global_steps)
-                ep_returns = ep_returns[-200:]
             log.info(
-                "step=%d fps=%.0f policy_loss=%.4f val_loss=%.4f entropy=%.4f",
-                global_steps,
-                fps,
-                metrics["policy_loss"],
-                metrics["value_loss"],
-                metrics["entropy"],
+                "step=%d fps=%.0f policy_loss=%.4f val_loss=%.4f entropy=%.4f "
+                "ev=%.3f density=%.3f drift_frac=%.2f lr=%.2e",
+                global_steps, fps,
+                metrics["policy_loss"], metrics["value_loss"], metrics["entropy"],
+                metrics["explained_variance"],
+                np.mean(ep_densities[-100:]) if ep_densities else float("nan"),
+                metrics["drift_mask_frac"],
+                lr_now,
             )
 
         # Checkpointing
