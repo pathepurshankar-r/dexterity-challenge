@@ -231,11 +231,11 @@ def _collect_rollout(
 
     # Flatten (T*n,)
     flat = lambda x: x.reshape(-1)
-    # Flatten obs list into single batched dict — store as list for memory efficiency
-    flat_obs: list[dict[str, Tensor]] = []
+    # Flatten obs list — detach to CPU numpy so _stack_obs works on any device
+    flat_obs: list[dict[str, np.ndarray]] = []
     for step_obs in all_obs:
         for i in range(n):
-            flat_obs.append({k: v[i] for k, v in step_obs.items()})
+            flat_obs.append({k: v[i].cpu().numpy() for k, v in step_obs.items()})
 
     return Rollout(
         obs=flat_obs,
