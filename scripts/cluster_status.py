@@ -42,32 +42,29 @@ def ssh(cmd: str) -> str:
 
 
 def get_cluster_data() -> dict:
-    remote_cmd = f"""
-cd {REPO}
-
-# squeue: all user jobs
-echo "=SQUEUE="
-squeue -u $USER -o "%.10i %.15j %.2t %.12M %.8R %.10b" --noheader 2>/dev/null
-
-# sacct: today's finished jobs (catch recently failed/completed)
-echo "=SACCT="
-sacct -u $USER --starttime=$(date +%Y-%m-%d) \\
-    --format=JobID,JobName,State,Elapsed,Start --noheader 2>/dev/null \\
-    | grep -v "extern\\|batch" | head -30
-
-# Latest checkpoints for each experiment
-echo "=CKPTS="
-for exp in A B C; do
-    dir="checkpoints/o4m/exp_$exp"
-    latest=$(ls "$dir"/ppo_ckpt_*_steps.pt 2>/dev/null | sort -V | tail -1 || echo "none")
-    echo "$exp $latest"
-done
-
-# Disk usage
-echo "=DISK="
-du -sh checkpoints/o4m/exp_A checkpoints/o4m/exp_B checkpoints/o4m/exp_C 2>/dev/null || true
-"""
-    raw = ssh(f"bash -c '{remote_cmd}'")
+    # Pass script as stdin over SSH to avoid quoting issues with multi-line commands
+    remote_script = (
+        f"cd {REPO}\n"
+        'echo "=SQUEUE="\n'
+        'squeue -u $USER -o "%.10i %.15j %.2t %.12M %.8R" --noheader 2>/dev/null\n'
+        'echo "=SACCT="\n'
+        'sacct -u $USER --starttime=$(date +%Y-%m-%d) '
+        '--format=JobID,JobName,State,Elapsed --noheader 2>/dev/null '
+        '| grep -v "extern\\|batch" | head -30\n'
+        'echo "=CKPTS="\n'
+        'for exp in A B C; do\n'
+        '  dir="checkpoints/o4m/exp_$exp"\n'
+        '  latest=$(ls "$dir"/ppo_ckpt_*_steps.pt 2>/dev/null | sort -V | tail -1 || echo none)\n'
+        '  echo "$exp $latest"\n'
+        'done\n'
+        'echo "=DISK="\n'
+        'du -sh checkpoints/o4m/exp_A checkpoints/o4m/exp_B checkpoints/o4m/exp_C 2>/dev/null || true\n'
+    )
+    result = subprocess.run(
+        ["ssh", "-o", "ConnectTimeout=10", "-o", "BatchMode=yes", HOST, "bash -s"],
+        input=remote_script, capture_output=True, text=True,
+    )
+    raw = result.stdout.strip()
     return _parse_output(raw)
 
 
