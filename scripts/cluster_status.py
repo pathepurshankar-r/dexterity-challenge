@@ -23,14 +23,18 @@ from datetime import datetime
 
 HOST = "pathepurshankar.r@login.explorer.northeastern.edu"
 REPO = "~/dexterity-challenge"
-TOTAL_STEPS = 15_000_000
-
 EXPS = {
-    "A": {"job_hint": "o4m-exp-A", "ckpt_dir": "checkpoints/o4m/exp_A", "gpu": "H200"},
-    "B": {"job_hint": "o4m-exp-B", "ckpt_dir": "checkpoints/o4m/exp_B", "gpu": "A100"},
-    "C": {"job_hint": "o4m-exp-C", "ckpt_dir": "checkpoints/o4m/exp_C", "gpu": "A100"},
+    "A":   {"job_hint": "o4m-exp-A",   "ckpt_dir": "checkpoints/o4m/exp_A",   "gpu": "H200", "total": 3_000_000},
+    "B":   {"job_hint": "o4m-exp-B",   "ckpt_dir": "checkpoints/o4m/exp_B",   "gpu": "A100", "total": 3_000_000},
+    "C":   {"job_hint": "o4m-exp-C",   "ckpt_dir": "checkpoints/o4m/exp_C",   "gpu": "A100", "total": 3_000_000},
+    "A-H": {"job_hint": "o4m-exp-A-H", "ckpt_dir": "checkpoints/o4m/exp_A_H", "gpu": "H200", "total": 10_000_000},
+    "B-H": {"job_hint": "o4m-exp-B-H", "ckpt_dir": "checkpoints/o4m/exp_B_H", "gpu": "H200", "total": 10_000_000},
+    "C-H": {"job_hint": "o4m-exp-C-H", "ckpt_dir": "checkpoints/o4m/exp_C_H", "gpu": "H200", "total": 10_000_000},
 }
-WB_HINTS = {"A": "wb-o4m-A", "B": "wb-o4m-B", "C": "wb-o4m-C"}
+WB_HINTS = {
+    "A": "wb-o4m-A", "B": "wb-o4m-B", "C": "wb-o4m-C",
+    "A-H": "wb-o4m-A-H", "B-H": "wb-o4m-B-H", "C-H": "wb-o4m-C-H",
+}
 
 
 def ssh(cmd: str) -> str:
@@ -52,13 +56,14 @@ def get_cluster_data() -> dict:
         '--format=JobID,JobName,State,Elapsed --noheader 2>/dev/null '
         '| grep -v "extern\\|batch" | head -30\n'
         'echo "=CKPTS="\n'
-        'for exp in A B C; do\n'
+        'for exp in A B C A_H B_H C_H; do\n'
         '  dir="checkpoints/o4m/exp_$exp"\n'
         '  latest=$(ls "$dir"/ppo_ckpt_*_steps.pt 2>/dev/null | sort -V | tail -1 || echo none)\n'
         '  echo "$exp $latest"\n'
         'done\n'
         'echo "=DISK="\n'
-        'du -sh checkpoints/o4m/exp_A checkpoints/o4m/exp_B checkpoints/o4m/exp_C 2>/dev/null || true\n'
+        'du -sh checkpoints/o4m/exp_A checkpoints/o4m/exp_B checkpoints/o4m/exp_C '
+        'checkpoints/o4m/exp_A_H checkpoints/o4m/exp_B_H checkpoints/o4m/exp_C_H 2>/dev/null || true\n'
     )
     result = subprocess.run(
         ["ssh", "-o", "ConnectTimeout=10", "-o", "BatchMode=yes", HOST, "bash -s"],
@@ -169,6 +174,8 @@ def render(data: dict) -> str:
     for exp, info in EXPS.items():
         hint = info["job_hint"]
         gpu = info["gpu"]
+        # bash loop uses underscores (A_H), dict uses dashes (A-H) for display
+        bash_key = exp.replace("-", "_")
         ckpt_dir = info["ckpt_dir"].split("/")[-1].replace("exp_", "")
 
         # Find job entry (running or pending)
@@ -187,8 +194,9 @@ def render(data: dict) -> str:
         else:
             jid, state, elapsed = "—", "?", "—"
 
-        step = _ckpt_step(ckpts.get(exp, "none"))
-        pct = f"{100*step/TOTAL_STEPS:.1f}%" if step > 0 else "—"
+        step = _ckpt_step(ckpts.get(bash_key, "none"))
+        total = info["total"]
+        pct = f"{100*step/total:.1f}%" if step > 0 else "—"
 
         # ETA estimate from elapsed + steps done
         eta_str = "—"
@@ -196,7 +204,7 @@ def render(data: dict) -> str:
             elapsed_s = _elapsed_to_secs(elapsed)
             if elapsed_s > 0:
                 steps_per_sec = step / elapsed_s
-                remaining = TOTAL_STEPS - step
+                remaining = total - step
                 eta_s = remaining / steps_per_sec if steps_per_sec > 0 else 0
                 h, m = divmod(int(eta_s), 3600)
                 m //= 60
