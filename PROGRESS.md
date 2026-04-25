@@ -184,9 +184,31 @@ Branch created from `feature/GOPT`, GOPT stack pruned, new architecture built fr
 | `src/run/eval_compete.py` | API bridge: state reconstruction → obs build → model inference (greedy) → /place; budget guard; strict runtime filter (support_min=0.95) |
 | Next step | Push branch to cluster, `git pull`, submit 3 sbatch jobs in parallel |
 
+### Phase 5b — Pipeline correctness + perf fixes ✅ (2026-04-24)
+
+First production cluster jobs (6332963/64/65 then 6333147/48/49) hung silently in the rollout loop after the "Model params" log. Investigation: silent hang was in the FIRST `model(obs_t)` GPU call, blocked on cuDNN/SDPA kernel selection for the 6.7M-param transformer. Plus six other correctness/perf bugs in the trainer + configs.
+
+Six fixes applied (commits 6b7040a, 475e8e9, bf9ac65):
+
+1. **GPU warmup + diagnostic prints** — explicit 3-forward + 1-backward warmup before the training loop bounds the first-call kernel-selection cost. `[diag HH:MM:SS]` prints at every critical boundary expose any future hang in 1 log file.
+2. **seq_len 40 → 300** in all three O4M configs. Previous setting only trained policy for the empty-truck regime; real games are 250-300 boxes.
+3. **AABB caching** in `_build_candidates` — was recomputing `pb.aabb()` 21K times/step inside the inner loop. After cache: 152 steps/sec at seq_len=300 (was 109). 40% throughput gain.
+4. **Single forward pass per PPO minibatch** — was calling `model(obs_batch)` and `get_log_prob_and_value(obs_batch)` (which calls forward internally), 2x compute waste. Merged.
+5. **Runtime support_min** in `eval_compete.py` reads from training config now, not hard-coded 0.95. Eliminates sim-to-real mask mismatch for arms A (0.66) and B (0.85).
+6. **Realistic total_steps=3M** — previous 15M was infeasible at seq_len=300 throughput. 3M fits in ~1 8h job + 1 resume.
+
+Plus rich logging: `ep_density_mean/max`, `ep_len_mean`, true `ep_rew_mean`, `train/explained_variance`, `train/drift_mask_frac`, `train/lr` — was missing or wrong before.
+
+GPU smoke 6333376 (V100, gpu-short) confirmed end-to-end pipeline:
+- `model.to(cuda)` 0.2s  ·  warmup forward 1.4s  ·  rollout 102.5s/4096-steps  ·  PPO update 2.3s
+- After 7 rollouts (28k steps): `ep_density_mean` 0.19, `ep_density_max` 0.23, `entropy` 3.9, `explained_variance` 0.975. Healthy training signal from random init.
+
+### Phase 6 — Cluster training (🏃 launching) — 2026-04-24
+
 ---
 
 ## Changelog
 
+- 2026-04-24: O4M-SP correctness + perf fixes after first cluster jobs hung on first GPU call. Added GPU warmup, fixed seq_len=40→300, cached AABBs (40% speedup), eliminated duplicate forward pass, matched train/eval support_min. GPU smoke 6333376 confirmed pipeline. Production runs to be submitted.
 - 2026-04-22: Phase 7+8 cluster job 6268123 TIMEOUT at 8h wall (expected) with 5.4M of 40M steps; 4M checkpoint saved and pulled local. Sim density 0.556 — crossed 0.55 gate. W&B bridge running as SLURM job 6268499 on short partition (compute nodes lack internet, login-node kills user processes). Phase 9a repurposed: dev eval via `api_bridge.py` + `notebooks/rl_api_eval.ipynb` since compete budget (3 games left) can't cover 25-game eval.
 - 2026-04-21 (initial): PROGRESS.md scaffolded from canonical plan.
