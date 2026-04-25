@@ -241,13 +241,17 @@ class DexterityPackingEnv(gym.Env):
         raw.sort(key=lambda c: (round(c.aabb[2], 4), round(c.aabb[0], 4), round(c.aabb[1], 4)))
         raw = raw[:MAX_CANDS]
 
-        placed_weights = [self._weight_map.get(pb.id, 0.0) for pb in self._state.placed_boxes]
+        # Cache placed AABBs + weights once per step — avoids aabb() recomputation
+        # inside the inner _min_weight_in_footprint loop (was 21K calls/step)
+        placed = self._state.placed_boxes
+        placed_aabbs = [pb.aabb() for pb in placed]
+        placed_weights = [self._weight_map.get(pb.id, 0.0) for pb in placed]
 
         result: list[_CV] = []
         for cand in raw:
             x0, y0, z0, x1, y1, z1 = cand.aabb
             min_wt = (
-                _min_weight_in_footprint(self._state, x0, y0, x1, y1, z0, placed_weights)
+                _min_weight_in_footprint_cached(placed_aabbs, placed_weights, x0, y0, x1, y1, z0)
                 if self.cfg.use_weight_constraint
                 else None
             )
@@ -352,6 +356,32 @@ def _min_weight_in_footprint(
     min_w: float | None = None
     for pb, wt in zip(state.placed_boxes, placed_weights):
         bx0, by0, bz0, bx1, by1, bz1 = pb.aabb()
+        if abs(bz1 - z_base) > tol:
+            continue
+        if bx1 <= x0 + tol or bx0 >= x1 - tol:
+            continue
+        if by1 <= y0 + tol or by0 >= y1 - tol:
+            continue
+        if min_w is None or wt < min_w:
+            min_w = wt
+    return min_w
+
+
+def _min_weight_in_footprint_cached(
+    placed_aabbs: list[tuple[float, float, float, float, float, float]],
+    placed_weights: list[float],
+    x0: float, y0: float, x1: float, y1: float,
+    z_base: float, tol: float = 0.02,
+) -> float | None:
+    """Same as _min_weight_in_footprint but takes precomputed AABBs.
+
+    Caller is responsible for passing the AABBs in the same order as weights.
+    Avoids recomputing pb.aabb() per (candidate × placed_box) pair.
+    """
+    if z_base < tol:
+        return None
+    min_w: float | None = None
+    for (bx0, by0, bz0, bx1, by1, bz1), wt in zip(placed_aabbs, placed_weights):
         if abs(bz1 - z_base) > tol:
             continue
         if bx1 <= x0 + tol or bx0 >= x1 - tol:
